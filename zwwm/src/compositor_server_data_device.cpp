@@ -3,8 +3,8 @@
 #include "compositor_server_xwayland_internal.hpp"
 #endif
 
-#include <zwwm-data-control-v1-zwayland-server.h>
-#include <wlr-data-control-unstable-v1-zwayland-server.h>
+#include <zwwm-data-control-v1-zwayland-server.hpp>
+#include <wlr-data-control-unstable-v1-zwayland-server.hpp>
 
 #include <algorithm>
 #include <unistd.h>

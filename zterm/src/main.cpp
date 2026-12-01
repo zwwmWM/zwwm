@@ -12,12 +12,12 @@
 #include <zterm/terminal.hpp>
 
 #include <zwayland/client/core.hpp>
-#include <xdg-shell-zwayland-client.h>
-#include <linux-dmabuf-zwayland-client.h>
-#include <viewporter-zwayland-client.h>
-#include <fractional-scale-zwayland-client.h>
-#include <ext-zwwm-manager-v1-zwayland-client.h>
-#include <cursor-shape-zwayland-client.h>
+#include <xdg-shell-zwayland-client.hpp>
+#include <linux-dmabuf-zwayland-client.hpp>
+#include <viewporter-zwayland-client.hpp>
+#include <fractional-scale-zwayland-client.hpp>
+#include <ext-zwwm-manager-v1-zwayland-client.hpp>
+#include <cursor-shape-zwayland-client.hpp>
 #include <xkbcommon/xkbcommon.h>
 #include <xkbcommon/xkbcommon-compose.h>
 #include <sys/ioctl.h>

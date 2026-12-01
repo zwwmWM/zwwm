@@ -6,7 +6,7 @@
 
 #ifdef ZWWM_XWAYLAND
 
-#include <xwayland-shell-zwayland-server.h>
+#include <xwayland-shell-zwayland-server.hpp>
 #include <xcb/composite.h>
 #include <xcb/xcb.h>
 #include <xcb/xfixes.h>

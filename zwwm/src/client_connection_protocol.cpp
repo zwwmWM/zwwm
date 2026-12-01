@@ -1,6 +1,6 @@
 #include "zwwm/client_connection_protocol.hpp"
 #include "zwwm/unique_fd.hpp"
-#include <zwwm-client-connection-v1-zwayland-server.h>
+#include <zwwm-client-connection-v1-zwayland-server.hpp>
 
 #include <algorithm>
 #include <cerrno>

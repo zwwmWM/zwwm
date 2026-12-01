@@ -4,8 +4,8 @@
 
 #include "capture_client.hpp"
 
-#include <ext-zwwm-toplevels-unstable-v1-zwayland-client.h>
-#include <zwwm-screencopy-view-unstable-v1-zwayland-client.h>
+#include <ext-zwwm-toplevels-unstable-v1-zwayland-client.hpp>
+#include <zwwm-screencopy-view-unstable-v1-zwayland-client.hpp>
 #include <zwayland/client/core.hpp>
 #include <zwayland/wire/message.hpp>
 

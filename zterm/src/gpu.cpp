@@ -2,8 +2,8 @@
 #include "terminal-frag.spv.h"
 #include "terminal-vert.spv.h"
 
-#include <linux-dmabuf-zwayland-client.h>
-#include <wayland-zwayland-client.h>
+#include <linux-dmabuf-zwayland-client.hpp>
+#include <wayland-zwayland-client.hpp>
 #include <drm_fourcc.h>
 #include <xf86drm.h>
 #include <fcntl.h>

@@ -37,7 +37,7 @@ foreach(spec IN LISTS specs)
   string(REPLACE "|" ";" parts "${spec}")
   list(GET parts 0 name)
   list(GET parts 1 xml)
-  set(header "${CMAKE_CURRENT_BINARY_DIR}/${name}-zwayland-client.h")
+  set(header "${CMAKE_CURRENT_BINARY_DIR}/${name}-zwayland-client.hpp")
   add_custom_command(OUTPUT "${header}"
     COMMAND "${scanner}" zwayland-client-header "${protocol_dir}/${xml}" "${header}"
     DEPENDS "${protocol_dir}/${xml}" VERBATIM)

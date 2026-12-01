@@ -2,7 +2,7 @@
 #include "zwwm/runtime_config.hpp"
 #include "zwwm/compositor_server.hpp"
 
-#include <zwwm-window-manager-v1-zwayland-server.h>
+#include <zwwm-window-manager-v1-zwayland-server.hpp>
 #include <xkbcommon/xkbcommon.h>
 
 #include <algorithm>

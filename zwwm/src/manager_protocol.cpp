@@ -2,7 +2,7 @@
 
 #include "zwwm/compositor_server.hpp"
 
-#include <ext-zwwm-manager-v1-zwayland-server.h>
+#include <ext-zwwm-manager-v1-zwayland-server.hpp>
 #include <zwayland/server/display.hpp>
 
 #include <algorithm>

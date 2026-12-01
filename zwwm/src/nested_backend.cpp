@@ -6,8 +6,8 @@
 #include "zwwm-vlk/device.hpp"
 #include "zwwm-vlk/window.hpp"
 
-#include <wayland-zwayland-client.h>
-#include <xdg-shell-zwayland-client.h>
+#include <wayland-zwayland-client.hpp>
+#include <xdg-shell-zwayland-client.hpp>
 #include <zwayland/client/core.hpp>
 #include <zwayland/server/event_loop.hpp>
 

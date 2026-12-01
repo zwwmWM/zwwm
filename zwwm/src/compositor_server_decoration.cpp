@@ -1,7 +1,7 @@
 #include "compositor_server_internal.hpp"
 
-#include <zwwm-decoration-manager-v1-zwayland-server.h>
-#include <wayland-zwayland-server.h>
+#include <zwwm-decoration-manager-v1-zwayland-server.hpp>
+#include <wayland-zwayland-server.hpp>
 
 #include <stdexcept>
 

@@ -6,8 +6,8 @@ set(ZWWW_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
 
 function(zwwm_add_standard_protocol name relative_xml)
   set(xml "${ZWWW_PROTOCOL_XML_DIR}/${relative_xml}")
-  set(zw_server "${ZWWW_GENERATED_DIR}/${name}-zwayland-server.h")
-  set(zw_client "${ZWWW_GENERATED_DIR}/${name}-zwayland-client.h")
+  set(zw_server "${ZWWW_GENERATED_DIR}/${name}-zwayland-server.hpp")
+  set(zw_client "${ZWWW_GENERATED_DIR}/${name}-zwayland-client.hpp")
 
   add_custom_command(
     OUTPUT "${zw_server}" "${zw_client}"
@@ -25,8 +25,8 @@ endfunction()
 
 function(zwwm_add_project_protocol name relative_xml)
   set(xml "${CMAKE_CURRENT_SOURCE_DIR}/${relative_xml}")
-  set(zw_server "${ZWWW_GENERATED_DIR}/${name}-zwayland-server.h")
-  set(zw_client "${ZWWW_GENERATED_DIR}/${name}-zwayland-client.h")
+  set(zw_server "${ZWWW_GENERATED_DIR}/${name}-zwayland-server.hpp")
+  set(zw_client "${ZWWW_GENERATED_DIR}/${name}-zwayland-client.hpp")
 
   add_custom_command(
     OUTPUT "${zw_server}" "${zw_client}"
