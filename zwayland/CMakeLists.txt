@@ -5,7 +5,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
     message(FATAL_ERROR "zwayland requires Clang")
   endif()
-  set(CMAKE_CXX_STANDARD 23)
+  set(CMAKE_CXX_STANDARD 26)
   set(CMAKE_CXX_STANDARD_REQUIRED ON)
   set(CMAKE_CXX_EXTENSIONS OFF)
   find_program(ZWAYLAND_SCANNER_EXECUTABLE NAMES zwayland-scanner REQUIRED)
@@ -17,7 +17,7 @@ endif()
 #
 # This is a from-scratch, wire-compatible reimplementation of the Wayland
 # server and client runtimes. It builds standalone as libzwayland-server and
-# libzwayland-client around a shared C++23 wire codec. zwayland-scanner emits
+# libzwayland-client around a shared C++26 wire codec. zwayland-scanner emits
 # the typed C++ metadata and dispatch helpers consumed by both runtimes; zwwm's
 # migration from libwayland onto these libraries is tracked separately.
 

@@ -1,6 +1,6 @@
 # Contributing
 
-zwwm is an early-stage C++23 compositor. Focused bug reports and small,
+zwwm is an early-stage C++26 compositor. Focused bug reports and small,
 well-scoped changes are preferred.
 
 ## Development Environment

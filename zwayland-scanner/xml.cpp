@@ -114,7 +114,7 @@ class XmlReader {
       const std::string_view digits = std::string_view(name).substr(hex ? 2 : 1);
       std::uint32_t code = 0;
       const auto result = std::from_chars(digits.data(), digits.data() + digits.size(), code, hex ? 16 : 10);
-      if (digits.empty() || result.ec != std::errc{} || result.ptr != digits.data() + digits.size())
+      if (digits.empty() || !result || result.ptr != digits.data() + digits.size())
         fail("invalid character reference &" + name + ";");
       append_utf8(out, code);
     } else fail("unknown entity &" + name + ";");
@@ -209,7 +209,7 @@ class Builder {
     if (value.empty()) return fallback;
     std::uint32_t result = 0;
     const auto parsed = std::from_chars(value.data(), value.data() + value.size(), result);
-    if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size())
+    if (!parsed || parsed.ptr != value.data() + value.size())
       fail(node, "invalid numeric attribute " + std::string(key) + "=\"" + value + "\"");
     return result;
   }

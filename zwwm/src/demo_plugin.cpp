@@ -30,7 +30,7 @@ bool parse_settings(std::string_view json, int& distance, bool& gestures) {
     if (key == "swipe-distance") {
       const char* begin = json.data() + pos;
       const auto result = std::from_chars(begin, json.data() + json.size(), distance);
-      if (result.ec != std::errc{} || distance < 10 || distance > 2000) return false;
+      if (!result || distance < 10 || distance > 2000) return false;
       pos = static_cast<std::size_t>(result.ptr - json.data());
     } else if (key == "gestures") {
       if (json.substr(pos).starts_with("true")) { gestures = true; pos += 4; }
