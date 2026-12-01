@@ -18,6 +18,11 @@ Daily driven for months by me and a few others; it is stable.
 
 ## Build
 
+> [!WARNING]
+> zwwm is C++26 and needs **clang 19 or newer** (`#embed`, `_` placeholders,
+> `= delete("reason")`) with libstdc++ 14+ (GCC 14). Older distro clang will
+> fail to build it; tested with clang 21.
+
 ### Nix
 
 ```sh
@@ -139,7 +144,7 @@ Material You Quickshell shell with a native zwwm plugin.
 - [`xdg-desktop-portal-zwwm/`](xdg-desktop-portal-zwwm/README.md): desktop portal
 - `zwwmctl/`: command-line control
 
-Clang is the only supported compiler; GCC fixes are low priority.
+Clang 19+ is the only supported compiler; GCC fixes are low priority.
 
 ## License
 
