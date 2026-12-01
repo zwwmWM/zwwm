@@ -1,7 +1,7 @@
 #include "compositor_server_internal.hpp"
 
-#include <cursor-shape-zwayland-server.h>
-#include <relative-pointer-zwayland-server.h>
+#include <cursor-shape-zwayland-server.hpp>
+#include <relative-pointer-zwayland-server.hpp>
 #include <xkbcommon/xkbcommon-keysyms.h>
 
 #include <algorithm>

@@ -1,6 +1,6 @@
 #include "compositor_server_internal.hpp"
-#include <zwwm-virtual-keyboard-v1-zwayland-server.h>
-#include <virtual-keyboard-unstable-v1-zwayland-server.h>
+#include <zwwm-virtual-keyboard-v1-zwayland-server.hpp>
+#include <virtual-keyboard-unstable-v1-zwayland-server.hpp>
 #include <sys/mman.h>
 #include <unistd.h>
 #include <linux/input-event-codes.h>

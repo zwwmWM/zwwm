@@ -6,11 +6,11 @@
 #include "zwwm/unique_fd.hpp"
 
 #include <zwayland/server/display.hpp>
-#include <wayland-zwayland-server.h>
-#include <zwwm-screencopy-view-unstable-v1-zwayland-server.h>
-#include <ext-zwwm-toplevels-unstable-v1-zwayland-server.h>
-#include <xdg-output-zwayland-server.h>
-#include <zwwm-capture-access-v1-zwayland-server.h>
+#include <wayland-zwayland-server.hpp>
+#include <zwwm-screencopy-view-unstable-v1-zwayland-server.hpp>
+#include <ext-zwwm-toplevels-unstable-v1-zwayland-server.hpp>
+#include <xdg-output-zwayland-server.hpp>
+#include <zwwm-capture-access-v1-zwayland-server.hpp>
 
 #include <cerrno>
 #include <algorithm>

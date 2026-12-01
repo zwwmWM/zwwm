@@ -1,7 +1,7 @@
 #include "connection.hpp"
 
 #include <zwayland/client/core.hpp>
-#include <zwwm-client-connection-v1-zwayland-client.h>
+#include <zwwm-client-connection-v1-zwayland-client.hpp>
 #include <cstdlib>
 #include <stdexcept>
 

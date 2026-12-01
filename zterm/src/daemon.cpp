@@ -4,7 +4,7 @@
 
 #include "connection.hpp"
 #include "session.hpp"
-#include <zwwm-client-connection-v1-zwayland-client.h>
+#include <zwwm-client-connection-v1-zwayland-client.hpp>
 #include <zwayland/wire/connection.hpp>
 #include <zwayland/wire/message.hpp>
 

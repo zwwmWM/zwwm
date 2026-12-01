@@ -1,6 +1,6 @@
 #include "zwwm/layout_manager_protocol.hpp"
 #include "zwwm/compositor_server.hpp"
-#include <zwwm-layout-manager-v1-zwayland-server.h>
+#include <zwwm-layout-manager-v1-zwayland-server.hpp>
 #include <algorithm>
 #include <map>
 #include <limits>

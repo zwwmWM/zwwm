@@ -1,6 +1,6 @@
 #include "compositor_server_internal.hpp"
 
-#include <linux-dmabuf-zwayland-server.h>
+#include <linux-dmabuf-zwayland-server.hpp>
 
 #include <algorithm>
 #include <cerrno>

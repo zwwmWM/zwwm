@@ -1,9 +1,9 @@
 #include "compositor_server_internal.hpp"
 
 #include <zwayland/server/display.hpp>
-#include <wayland-zwayland-server.h>
-#include <fractional-scale-zwayland-server.h>
-#include <viewporter-zwayland-server.h>
+#include <wayland-zwayland-server.hpp>
+#include <fractional-scale-zwayland-server.hpp>
+#include <viewporter-zwayland-server.hpp>
 
 #include <algorithm>
 #include <cstdint>

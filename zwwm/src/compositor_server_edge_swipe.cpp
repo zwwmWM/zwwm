@@ -1,6 +1,6 @@
 #include "compositor_server_internal.hpp"
 
-#include <zwwm-edge-swipe-v1-zwayland-server.h>
+#include <zwwm-edge-swipe-v1-zwayland-server.hpp>
 
 #include <algorithm>
 

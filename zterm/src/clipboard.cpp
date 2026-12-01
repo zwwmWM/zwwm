@@ -1,6 +1,6 @@
 #include "clipboard.hpp"
 
-#include <wayland-zwayland-client.h>
+#include <wayland-zwayland-client.hpp>
 #include <fcntl.h>
 #include <unistd.h>
 #include <algorithm>

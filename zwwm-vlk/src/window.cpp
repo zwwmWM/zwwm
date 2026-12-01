@@ -1,6 +1,6 @@
 #include "zwwm-vlk/window.hpp"
 
-#include <wayland-zwayland-client.h>
+#include <wayland-zwayland-client.hpp>
 #include <zwayland/wire/message.hpp>
 
 #include <fcntl.h>
