@@ -71,13 +71,13 @@ wayland_xml = files('zwwm-protocols/protocols/upstream/wayland/wayland.zxml')
 core_server_header = custom_target(
   'wayland-zwayland-server-header',
   input: wayland_xml,
-  output: 'wayland-zwayland-server.h',
+  output: 'wayland-zwayland-server.hpp',
   command: [zwayland_scanner, 'zwayland-server-header', '@INPUT@', '@OUTPUT@'],
 )
 core_client_header = custom_target(
   'wayland-zwayland-client-header',
   input: wayland_xml,
-  output: 'wayland-zwayland-client.h',
+  output: 'wayland-zwayland-client.hpp',
   command: [zwayland_scanner, 'zwayland-client-header', '@INPUT@', '@OUTPUT@'],
 )
 
@@ -178,13 +178,13 @@ foreach spec : protocol_specs
   protocol_server_headers += custom_target(
     spec[0] + '-zwayland-server-header',
     input: protocol_input,
-    output: spec[0] + '-zwayland-server.h',
+    output: spec[0] + '-zwayland-server.hpp',
     command: [zwayland_scanner, 'zwayland-server-header', '@INPUT@', '@OUTPUT@'],
   )
   protocol_client_headers += custom_target(
     spec[0] + '-zwayland-client-header',
     input: protocol_input,
-    output: spec[0] + '-zwayland-client.h',
+    output: spec[0] + '-zwayland-client.hpp',
     command: [zwayland_scanner, 'zwayland-client-header', '@INPUT@', '@OUTPUT@'],
   )
 endforeach

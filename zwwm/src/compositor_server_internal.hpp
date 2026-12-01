@@ -4,11 +4,11 @@
 #include "zwwm/overview.hpp"
 
 #include <zwayland/server/display.hpp>
-#include <wayland-zwayland-server.h>
-#include <xdg-shell-zwayland-server.h>
-#include <pointer-constraints-zwayland-server.h>
-#include <ext-idle-notify-zwayland-server.h>
-#include <zwwm-layer-shell-v1-zwayland-server.h>
+#include <wayland-zwayland-server.hpp>
+#include <xdg-shell-zwayland-server.hpp>
+#include <pointer-constraints-zwayland-server.hpp>
+#include <ext-idle-notify-zwayland-server.hpp>
+#include <zwwm-layer-shell-v1-zwayland-server.hpp>
 #include <xkbcommon/xkbcommon.h>
 
 #include "zwwm/runtime_config.hpp"

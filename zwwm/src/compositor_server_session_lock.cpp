@@ -1,9 +1,9 @@
 #include "compositor_server_internal.hpp"
 
 #include <zwayland/server/display.hpp>
-#include <wayland-zwayland-server.h>
-#include <session-lock-zwayland-server.h>
-#include <zwwm-focus-grab-v1-zwayland-server.h>
+#include <wayland-zwayland-server.hpp>
+#include <session-lock-zwayland-server.hpp>
+#include <zwwm-focus-grab-v1-zwayland-server.hpp>
 
 #include <algorithm>
 #include <iterator>

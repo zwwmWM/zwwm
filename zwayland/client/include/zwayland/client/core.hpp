@@ -4,7 +4,7 @@
 #include <algorithm>
 #include <utility>
 
-#include <wayland-zwayland-client.h>
+#include <wayland-zwayland-client.hpp>
 
 #include "zwayland/client/display.hpp"
 

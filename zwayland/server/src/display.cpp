@@ -1,6 +1,6 @@
 #include "zwayland/server/display.hpp"
 
-#include <wayland-zwayland-server.h>
+#include <wayland-zwayland-server.hpp>
 
 #include <cstring>
 #include <fcntl.h>

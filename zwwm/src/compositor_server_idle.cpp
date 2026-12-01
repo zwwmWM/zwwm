@@ -1,7 +1,7 @@
 #include "compositor_server_internal.hpp"
 
-#include <ext-idle-notify-zwayland-server.h>
-#include <idle-inhibit-zwayland-server.h>
+#include <ext-idle-notify-zwayland-server.hpp>
+#include <idle-inhibit-zwayland-server.hpp>
 
 #include <algorithm>
 

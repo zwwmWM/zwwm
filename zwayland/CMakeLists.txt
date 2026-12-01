@@ -25,8 +25,8 @@ set(ZWAYLAND_CORE_XML
     "${CMAKE_CURRENT_SOURCE_DIR}/../zwwm-protocols/protocols/upstream/wayland/wayland.zxml"
     CACHE FILEPATH "Wayland core protocol (zxml or XML) used by zwayland-scanner")
 set(ZWAYLAND_CORE_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
-set(ZWAYLAND_CORE_SERVER_HEADER "${ZWAYLAND_CORE_GENERATED_DIR}/wayland-zwayland-server.h")
-set(ZWAYLAND_CORE_CLIENT_HEADER "${ZWAYLAND_CORE_GENERATED_DIR}/wayland-zwayland-client.h")
+set(ZWAYLAND_CORE_SERVER_HEADER "${ZWAYLAND_CORE_GENERATED_DIR}/wayland-zwayland-server.hpp")
+set(ZWAYLAND_CORE_CLIENT_HEADER "${ZWAYLAND_CORE_GENERATED_DIR}/wayland-zwayland-client.hpp")
 add_custom_command(
   OUTPUT "${ZWAYLAND_CORE_SERVER_HEADER}" "${ZWAYLAND_CORE_CLIENT_HEADER}"
   COMMAND "${CMAKE_COMMAND}" -E make_directory "${ZWAYLAND_CORE_GENERATED_DIR}"

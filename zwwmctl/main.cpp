@@ -1,4 +1,4 @@
-#include <ext-zwwm-manager-v1-zwayland-client.h>
+#include <ext-zwwm-manager-v1-zwayland-client.hpp>
 #include <zwayland/client/core.hpp>
 
 #include <algorithm>

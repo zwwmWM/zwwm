@@ -1,7 +1,7 @@
 #include "compositor_server_internal.hpp"
 
-#include <input-method-unstable-v2-zwayland-server.h>
-#include <text-input-v3-zwayland-server.h>
+#include <input-method-unstable-v2-zwayland-server.hpp>
+#include <text-input-v3-zwayland-server.hpp>
 
 #include <algorithm>
 
