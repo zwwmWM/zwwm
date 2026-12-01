@@ -5,7 +5,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
     message(FATAL_ERROR "zwwm-vlk requires Clang")
   endif()
-  set(CMAKE_CXX_STANDARD 23)
+  set(CMAKE_CXX_STANDARD 26)
   set(CMAKE_CXX_STANDARD_REQUIRED ON)
   set(CMAKE_CXX_EXTENSIONS OFF)
   find_package(PkgConfig REQUIRED)
@@ -35,7 +35,7 @@ target_include_directories(zwwm-vlk PUBLIC
 target_link_libraries(zwwm-vlk
   PUBLIC ${ZWWM_VLK_ZWAYLAND} Vulkan::Vulkan
   PRIVATE PkgConfig::LIBDRM)
-target_compile_features(zwwm-vlk PUBLIC cxx_std_23)
+target_compile_features(zwwm-vlk PUBLIC cxx_std_26)
 # Vulkan create-info structs are filled with partial designated initializers.
 target_compile_options(zwwm-vlk PRIVATE -Wall -Wextra -Wpedantic -Werror -Wno-missing-designated-field-initializers)
 

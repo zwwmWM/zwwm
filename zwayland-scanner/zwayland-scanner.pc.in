@@ -3,5 +3,5 @@ bindir=@CMAKE_INSTALL_FULL_BINDIR@
 scanner=${bindir}/zwayland-scanner
 
 Name: zwayland-scanner
-Description: Native C++23 Wayland binding generator
+Description: Native C++26 Wayland binding generator
 Version: @ZWAYLAND_VERSION@

@@ -145,7 +145,7 @@ bool decode_color(std::string_view text, Color& color) {
     unsigned value = 0;
     const auto begin = text.data() + 1 + index * 2;
     const auto result = std::from_chars(begin, begin + 2, value, 16);
-    if (result.ec != std::errc{} || result.ptr != begin + 2) return false;
+    if (!result || result.ptr != begin + 2) return false;
     channels[index] = static_cast<std::uint8_t>(value);
   }
   color = {channels[0], channels[1], channels[2], channels[3]};
@@ -164,7 +164,7 @@ std::optional<CustomShaderValue> shader_value(
     if (decode_color(*text, color)) return color;
     std::int32_t integer = 0;
     const auto parsed = std::from_chars(text->data(), text->data() + text->size(), integer);
-    if (parsed.ec == std::errc{} && parsed.ptr == text->data() + text->size()) return integer;
+    if (parsed && parsed.ptr == text->data() + text->size()) return integer;
     return std::nullopt;
   }
   const auto* array = lang::as_array(value);
@@ -233,9 +233,9 @@ bool parse_output_mode(std::string_view text, OutputMode& mode) {
   const auto width_result = std::from_chars(text.data(), text.data() + x, width);
   const auto height_result = std::from_chars(text.data() + x + 1, text.data() + at, height);
   const auto refresh_result = std::from_chars(text.data() + at + 1, text.data() + text.size(), refresh);
-  if (width_result.ec != std::errc{} || width_result.ptr != text.data() + x || width == 0 ||
-      height_result.ec != std::errc{} || height_result.ptr != text.data() + at || height == 0 ||
-      refresh_result.ec != std::errc{} || refresh_result.ptr != text.data() + text.size() || refresh <= 0.0 ||
+  if (!width_result || width_result.ptr != text.data() + x || width == 0 ||
+      !height_result || height_result.ptr != text.data() + at || height == 0 ||
+      !refresh_result || refresh_result.ptr != text.data() + text.size() || refresh <= 0.0 ||
       refresh > std::numeric_limits<std::uint32_t>::max() / 1000.0) return false;
   mode = {false, width, height, static_cast<std::uint32_t>(std::lround(refresh * 1000.0))};
   return true;
@@ -308,7 +308,7 @@ bool parse_rule_size(std::string_view text, WindowRule& rule) {
     percent = value.ends_with('%');
     if (percent) value.remove_suffix(1);
     const auto parsed = std::from_chars(value.data(), value.data() + value.size(), result);
-    return parsed.ec == std::errc{} && parsed.ptr == value.data() + value.size() && result > 0 &&
+    return parsed && parsed.ptr == value.data() + value.size() && result > 0 &&
            (!percent || result <= 100);
   };
   return parse(text.substr(0, x), rule.width, rule.width_percent) &&

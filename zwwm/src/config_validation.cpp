@@ -43,9 +43,9 @@ bool is_output_mode(const Value& value) {
   const auto width_result = std::from_chars(text->data(), text->data() + x, width);
   const auto height_result = std::from_chars(text->data() + x + 1, text->data() + at, height);
   const auto refresh_result = std::from_chars(text->data() + at + 1, text->data() + text->size(), refresh);
-  return width_result.ec == std::errc{} && width_result.ptr == text->data() + x && width > 0 &&
-         height_result.ec == std::errc{} && height_result.ptr == text->data() + at && height > 0 &&
-         refresh_result.ec == std::errc{} && refresh_result.ptr == text->data() + text->size() && refresh > 0.0;
+  return width_result && width_result.ptr == text->data() + x && width > 0 &&
+         height_result && height_result.ptr == text->data() + at && height > 0 &&
+         refresh_result && refresh_result.ptr == text->data() + text->size() && refresh > 0.0;
 }
 
 void warn_unknown_fields(const Value::Object& object, std::span<const std::string_view> known,

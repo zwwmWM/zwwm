@@ -2,6 +2,15 @@
 
 All notable changes to zwwm are documented here.
 
+## Unreleased
+
+### Build
+
+- C++26 (`-std=c++26`) across zwwm, zwayland, zterm, zw-lang and zwwm-vlk;
+  generated protocol headers are `.hpp`.
+- Built-in renderer shaders are included with `#embed`; the Python embed
+  step and CMake `configure_file` template are gone.
+
 ## 1.1.0 - 2026-11-27
 
 ### Highlights

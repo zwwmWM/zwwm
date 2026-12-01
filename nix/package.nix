@@ -106,7 +106,7 @@ stdenv.mkDerivation {
   };
 
   meta = {
-    description = "C++23 post-Wayland compositor";
+    description = "C++26 post-Wayland compositor";
     homepage = "https://github.com/zwwmWM/zwwm";
     license = lib.licenses.bsd3;
     platforms = lib.platforms.linux;

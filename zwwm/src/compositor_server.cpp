@@ -4156,11 +4156,11 @@ bool CompositorServer::dispatch_action(const std::string& action, const std::str
       const char* begin = argument.data();
       const char* end = begin + argument.size();
       const auto horizontal = std::from_chars(begin, end, dx);
-      if (horizontal.ec != std::errc{} || horizontal.ptr == end || *horizontal.ptr != ' ')
+      if (!horizontal || horizontal.ptr == end || *horizontal.ptr != ' ')
         return fail("pan requires horizontal and vertical deltas");
       const char* vertical_begin = horizontal.ptr + 1;
       const auto vertical = std::from_chars(vertical_begin, end, dy);
-      if (vertical.ec != std::errc{} || vertical.ptr != end ||
+      if (!vertical || vertical.ptr != end ||
           !std::isfinite(dx) || !std::isfinite(dy) ||
           std::abs(dx) > 4096.0 || std::abs(dy) > 4096.0)
         return fail("pan requires finite deltas within 4096 pixels");

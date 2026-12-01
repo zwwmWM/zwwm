@@ -170,8 +170,7 @@ struct PipeWireStream::Impl {
   }
 
   bool allocateDmaBuf(pw_buffer* wrapper, spa_data& plane) {
-    for (const auto& [deviceFd, gbm] : gbmDevices) {
-      (void)deviceFd;
+    for (const auto& [_, gbm] : gbmDevices) {
       constexpr std::uint64_t modifier = DRM_FORMAT_MOD_LINEAR;
       gbm_bo* bo = gbm_bo_create_with_modifiers2(
           gbm, static_cast<std::uint32_t>(size.width()), static_cast<std::uint32_t>(size.height()),
@@ -319,10 +318,7 @@ PipeWireStream::~PipeWireStream() {
   if (impl_->core != nullptr) pw_core_disconnect(impl_->core);
   if (impl_->context != nullptr) pw_context_destroy(impl_->context);
   if (impl_->loop != nullptr) pw_thread_loop_destroy(impl_->loop);
-  for (const auto& [fd, gbm] : impl_->gbmDevices) {
-    (void)fd;
-    gbm_device_destroy(gbm);
-  }
+  for (const auto& [_, gbm] : impl_->gbmDevices) gbm_device_destroy(gbm);
   impl_->gbmDevices.clear();
 }
 
