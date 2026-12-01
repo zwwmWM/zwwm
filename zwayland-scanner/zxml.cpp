@@ -265,7 +265,7 @@ class Parser {
     const auto& text = current().text;
     std::uint32_t value = 0;
     const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
-    if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size()) fail("invalid " + std::string(what));
+    if (!parsed || parsed.ptr != text.data() + text.size()) fail("invalid " + std::string(what));
     advance();
     return value;
   }

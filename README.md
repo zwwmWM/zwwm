@@ -1,5 +1,5 @@
 # zwwm
-zwwm is a C++23 post-Wayland compositor with a Wayland stack rebuilt from the ground up —
+zwwm is a C++26 post-Wayland compositor with a Wayland stack rebuilt from the ground up —
 even though in 2026 everyone seems to be rewriting everything in Rust.
 
 Daily driven for months by me and a few others; it is stable.

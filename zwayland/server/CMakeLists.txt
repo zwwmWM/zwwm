@@ -6,5 +6,5 @@ target_include_directories(zwayland-server PUBLIC
   $<INSTALL_INTERFACE:include>)
 
 target_link_libraries(zwayland-server PUBLIC zwayland-wire)
-target_compile_features(zwayland-server PUBLIC cxx_std_23)
+target_compile_features(zwayland-server PUBLIC cxx_std_26)
 target_compile_options(zwayland-server PRIVATE -Wall -Wextra -Wpedantic)

@@ -15,7 +15,7 @@ if(NOT CMAKE_C_COMPILER_ID STREQUAL "Clang" OR
   message(FATAL_ERROR "zwwm requires Clang for both C and C++")
 endif()
 
-set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD 26)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 

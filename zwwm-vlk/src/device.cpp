@@ -109,10 +109,7 @@ Commands::~Commands() { abandon(); }
 void Commands::abandon() {
   if (device_ == nullptr) return;
   if (buffer_ != VK_NULL_HANDLE) vkFreeCommandBuffers(device_->device_, device_->pool_, 1, &buffer_);
-  for (const auto& [semaphore, stages] : waits_) {
-    (void)stages;
-    vkDestroySemaphore(device_->device_, semaphore, nullptr);
-  }
+  for (const auto& [semaphore, _] : waits_) vkDestroySemaphore(device_->device_, semaphore, nullptr);
   buffer_ = VK_NULL_HANDLE;
   waits_.clear();
   keep_.clear();

@@ -32,7 +32,7 @@ class NullableString {
   NullableString(std::nullopt_t) {}
   NullableString(std::string_view value) : value_(value) {}
   NullableString(std::optional<std::string_view> value) : value_(value) {}
-  NullableString(const char*) = delete;
+  NullableString(const char*) = delete("pass a std::string_view or std::nullopt");
 
   [[nodiscard]] explicit operator bool() const { return value_.has_value(); }
   [[nodiscard]] std::string_view operator*() const { return *value_; }

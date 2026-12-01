@@ -13,7 +13,7 @@ stdenv.mkDerivation {
   nativeBuildInputs = [ cmake ninja pkg-config ];
 
   meta = {
-    description = "Native C++23 Wayland client/server binding generator";
+    description = "Native C++26 Wayland client/server binding generator";
     homepage = "https://github.com/zwwmWM/zwwm";
     license = lib.licenses.bsd3;
     platforms = lib.platforms.linux;

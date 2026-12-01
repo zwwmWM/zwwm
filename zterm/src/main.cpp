@@ -415,8 +415,7 @@ class App final : public Session {
 
   void update_integer_scale() {
     unsigned integer = 1;
-    for (const auto id : entered_) for (const auto& [name, output] : outputs_) {
-      (void)name;
+    for (const auto id : entered_) for (const auto& [_, output] : outputs_) {
       if (output.proxy->id == id) integer = std::max(integer, output.scale);
     }
     if (scale_ != integer * 120) { scale_ = integer * 120; resize_ = true; }

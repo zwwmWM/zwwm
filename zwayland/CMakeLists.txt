@@ -5,7 +5,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
     message(FATAL_ERROR "zwayland requires Clang")
   endif()
-  set(CMAKE_CXX_STANDARD 23)
+  set(CMAKE_CXX_STANDARD 26)
   set(CMAKE_CXX_STANDARD_REQUIRED ON)
   set(CMAKE_CXX_EXTENSIONS OFF)
   find_program(ZWAYLAND_SCANNER_EXECUTABLE NAMES zwayland-scanner REQUIRED)
@@ -13,7 +13,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   set_target_properties(zwayland-scanner PROPERTIES IMPORTED_LOCATION "${ZWAYLAND_SCANNER_EXECUTABLE}")
 endif()
 
-# zwayland: wire-compatible Wayland server and client runtimes on a shared C++23 codec.
+# zwayland: wire-compatible Wayland server and client runtimes on a shared C++26 codec.
 
 set(ZWAYLAND_CORE_XML
     "${CMAKE_CURRENT_SOURCE_DIR}/../zwwm-protocols/protocols/upstream/wayland/wayland.zxml"

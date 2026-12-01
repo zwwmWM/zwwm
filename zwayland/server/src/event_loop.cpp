@@ -116,7 +116,7 @@ EventLoop::~EventLoop() {
 
 void EventLoop::wake() {
   std::uint64_t one = 1;
-  [[maybe_unused]] ssize_t n = write(wake_fd_, &one, sizeof(one));
+  auto _ = write(wake_fd_, &one, sizeof(one));
 }
 
 void EventLoop::add_fd_filters(int fd, int old_mask, int new_mask) {

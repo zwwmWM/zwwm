@@ -3,7 +3,7 @@ project(
   ['c', 'cpp'],
   version: files('.version'),
   meson_version: '>=1.4.0',
-  default_options: ['cpp_std=c++23', 'cpp_eh=default', 'buildtype=release'],
+  default_options: ['cpp_std=c++26', 'cpp_eh=default', 'buildtype=release'],
 )
 
 c_compiler = meson.get_compiler('c')
@@ -58,7 +58,6 @@ if freebsd
     )}
   endforeach
 endif
-python = import('python').find_installation()
 
 zwayland_scanner = executable(
   'zwayland-scanner',
@@ -200,21 +199,6 @@ zw_lang = static_library(
 )
 zw_lang_dep = declare_dependency(link_with: zw_lang, include_directories: zw_lang_inc)
 
-shader_sources = files(
-  'zwwm-renderer/shaders/zwwm.glsl',
-  'zwwm-renderer/shaders/glass_physics.glsl',
-  'zwwm-renderer/shaders/surface.vert',
-  'zwwm-renderer/shaders/surface.frag',
-  'zwwm-renderer/shaders/glass.frag',
-  'zwwm-renderer/shaders/kawase.frag',
-)
-embedded_shaders = custom_target(
-  'embedded-shaders',
-  input: shader_sources,
-  output: 'shaders.hpp',
-  command: [python, files('build-aux/embed-shaders.py'), '@OUTPUT@', '@INPUT@'],
-)
-
 vulkan = dependency('vulkan', version: '>=1.3')
 libdrm = dependency('libdrm')
 libpng = dependency('libpng')
@@ -259,7 +243,6 @@ zwwm_renderer = static_library(
     'zwwm-renderer/src/scene.cpp',
     'zwwm-renderer/src/shader_compiler.cpp',
     'zwwm-renderer/src/vulkan.cpp',
-    embedded_shaders,
   ],
   include_directories: [renderer_inc, root_inc],
   dependencies: [zwwm_vlk_dep, libpng, glslang],
@@ -269,7 +252,6 @@ zwwm_renderer_dep = declare_dependency(
   link_with: zwwm_renderer,
   include_directories: [renderer_inc, root_inc],
   dependencies: [zwwm_vlk_dep, libpng, glslang],
-  sources: embedded_shaders,
 )
 
 zwwm_inc = include_directories('zwwm/include')

@@ -281,10 +281,7 @@ struct Program {
   Program& operator=(const Program&) = delete;
   ~Program() {
     if (device == VK_NULL_HANDLE) return;
-    for (const auto& [key, pipeline] : pipelines) {
-      (void)key;
-      vkDestroyPipeline(device, pipeline, nullptr);
-    }
+    for (const auto& [_, pipeline] : pipelines) vkDestroyPipeline(device, pipeline, nullptr);
     if (compute_pipeline != VK_NULL_HANDLE) vkDestroyPipeline(device, compute_pipeline, nullptr);
     if (config_pool != VK_NULL_HANDLE) vkDestroyDescriptorPool(device, config_pool, nullptr);
     if (config_buffer != VK_NULL_HANDLE) vkDestroyBuffer(device, config_buffer, nullptr);

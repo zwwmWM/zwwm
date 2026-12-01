@@ -91,7 +91,7 @@ extern "C" bool zwwm_plugin_init(const ZwwmPluginHost* host, ZwwmPlugin* plugin)
 }
 ```
 
-Compile it with `c++ -std=c++23 -fPIC -shared -I/path/to/zwwm/include
+Compile it with `c++ -std=c++26 -fPIC -shared -I/path/to/zwwm/include
 example.cpp -o example.so`, then run `zwwmctl dispatch plugin.hello world`.
 Plugin actions must use the `plugin.` prefix and have unique names. An action
 returns `false` to report failure and may write a NUL-terminated message into

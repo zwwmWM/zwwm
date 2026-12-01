@@ -65,8 +65,7 @@ ScreenCastPortal::ScreenCastPortal(CaptureClient* capture, ScreenshotPortal* hos
   connect(capture_, &CaptureClient::captured, this, [this](quint64 id, const QImage& image, quint32, quint64 sec, quint32 nsec) { captured(id, image, sec, nsec); });
   connect(capture_, &CaptureClient::failed, this, &ScreenCastPortal::captureFailed);
   connect(capture_, &CaptureClient::presented, this, [this](quint64, quint32) {
-    for (auto& [path, session] : sessions_) {
-      (void)path;
+    for (auto& [_, session] : sessions_) {
       if (session->stage == SessionStage::active) {
         session->presentationPending = true;
         session->pipewireReady = true;

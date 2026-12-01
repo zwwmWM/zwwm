@@ -5,7 +5,7 @@ include(CMakePackageConfigHelpers)
 add_library(libzterm src/terminal.cpp)
 add_library(libzterm::terminal ALIAS libzterm)
 set_target_properties(libzterm PROPERTIES OUTPUT_NAME zterm EXPORT_NAME terminal)
-target_compile_features(libzterm PUBLIC cxx_std_23)
+target_compile_features(libzterm PUBLIC cxx_std_26)
 target_compile_options(libzterm PRIVATE -Wall -Wextra -Wpedantic -Werror)
 target_include_directories(libzterm PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:include>)
