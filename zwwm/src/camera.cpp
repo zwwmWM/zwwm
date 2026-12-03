@@ -14,6 +14,9 @@ constexpr double kPanFriction = 12.0;
 constexpr double kPanEpsilon = 0.05;
 constexpr double kPanStopSpeed = 4.0;
 constexpr double kPanMaximumSpeed = 3500.0;
+// Zoom that stops near 1.0x eases onto it exactly; fractional scale blurs every window.
+constexpr double kZoomSettleRate = 12.0;
+constexpr double kZoomSettleEpsilon = 0.0001;
 // Assumed previous frame when motion starts from rest.
 constexpr std::uint64_t kFrameUs = 16667;
 
@@ -75,6 +78,19 @@ bool Camera::pan_by(layout::CanvasViewport& viewport, std::int32_t width,
   return tick(viewport, width, height, now_us);
 }
 
+bool Camera::pan_to(layout::CanvasViewport& viewport, std::int32_t width,
+                    std::int32_t height, double center_x, double center_y, std::uint64_t now_us) {
+  pan_velocity_x_ = pan_velocity_y_ = 0.0;
+  pan_coasting_ = false;
+  target_center_x_ = center_x;
+  target_center_y_ = center_y;
+  const bool starting = !animating_;
+  animating_ = true;
+  if (!starting) return false;
+  last_update_us_ = now_us > kFrameUs ? now_us - kFrameUs : 0;
+  return tick(viewport, width, height, now_us);
+}
+
 bool Camera::finish_pan(layout::CanvasViewport& viewport, std::int32_t width,
                         std::int32_t height) {
   if (!animating_ || pan_coasting_) return animating_;
@@ -104,7 +120,11 @@ bool Camera::tick(layout::CanvasViewport& viewport, std::int32_t width,
   last_update_us_ = std::max(last_update_us_, now_us);
 
   const double old_scale = std::clamp(viewport.scale, config_.min_zoom, config_.max_zoom);
-  const double requested_scale = old_scale * std::exp(zoom_velocity_ * dt);
+  double requested_scale = old_scale * std::exp(zoom_velocity_ * dt);
+  if (zoom_velocity_ == 0.0 && settles_to_one(old_scale)) {
+    requested_scale = 1.0 + (old_scale - 1.0) * std::exp(-kZoomSettleRate * dt);
+    if (std::abs(requested_scale - 1.0) < kZoomSettleEpsilon) requested_scale = 1.0;
+  }
   const double new_scale = std::clamp(requested_scale, config_.min_zoom, config_.max_zoom);
   const bool hit_bound = new_scale != requested_scale;
   const double center_x = viewport.x + static_cast<double>(width) / (2.0 * old_scale);
@@ -137,7 +157,7 @@ bool Camera::tick(layout::CanvasViewport& viewport, std::int32_t width,
 
   zoom_velocity_ *= std::exp(-kZoomFriction * dt);
   if (hit_bound || std::abs(zoom_velocity_) <= kVelocityEpsilon) zoom_velocity_ = 0.0;
-  if (zoom_velocity_ == 0.0 && !pan_coasting_ &&
+  if (zoom_velocity_ == 0.0 && !pan_coasting_ && !settles_to_one(new_scale) &&
       live_x == target_center_x_ && live_y == target_center_y_) {
     animating_ = false;
     last_update_us_ = 0;
@@ -152,6 +172,11 @@ void Camera::stop() {
   last_update_us_ = 0;
   pan_coasting_ = false;
   animating_ = false;
+}
+
+bool Camera::settles_to_one(double scale) const {
+  return scale != 1.0 && config_.min_zoom <= 1.0 && config_.max_zoom >= 1.0 &&
+         std::abs(std::log(scale)) < std::log(config_.zoom_step) * 0.5;
 }
 
 bool Camera::is_animating() const {
