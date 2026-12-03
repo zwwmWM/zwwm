@@ -495,7 +495,9 @@ committed `set_window_geometry` size, or its committed buffer size when no windo
 geometry was supplied, becomes its canvas size. Half the work area is only a
 fallback before the client supplies either size. Later client-requested sizes
 update the canvas after the corresponding configure is acknowledged. New windows
-are centered in the current viewport. Each output and tag retains its own pan position. Fullscreen
+are centered in the current viewport and take keyboard focus. Moving focus between
+windows glides the view to the focused one. Zoom that comes to rest within half a
+step of 1.0x settles exactly on 1.0x, so windows stay pixel-sharp. Each output and tag retains its own pan position. Fullscreen
 temporarily bypasses the canvas transform and never changes that saved pan or
 the window's world geometry, so leaving fullscreen restores the window against
 the same viewport position.

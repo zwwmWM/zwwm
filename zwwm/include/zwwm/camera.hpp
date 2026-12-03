@@ -21,6 +21,9 @@ public:
                      std::int32_t height, int steps, std::uint64_t now_us);
   bool pan_by(layout::CanvasViewport& viewport, std::int32_t width,
               std::int32_t height, double dx, double dy, std::uint64_t now_us);
+  // Glides the view center to a world point, e.g. a newly focused window.
+  bool pan_to(layout::CanvasViewport& viewport, std::int32_t width,
+              std::int32_t height, double center_x, double center_y, std::uint64_t now_us);
   bool finish_pan(layout::CanvasViewport& viewport, std::int32_t width,
                   std::int32_t height);
   bool tick(layout::CanvasViewport& viewport, std::int32_t width,
@@ -30,6 +33,8 @@ public:
   [[nodiscard]] bool is_animating() const;
 
 private:
+  [[nodiscard]] bool settles_to_one(double scale) const;
+
   CameraConfig config_;
   double zoom_velocity_ = 0.0;
   double pan_velocity_x_ = 0.0, pan_velocity_y_ = 0.0;

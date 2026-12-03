@@ -78,6 +78,7 @@ constexpr std::int32_t kOutputWidth = 960, kOutputHeight = 540;
 void notify_surface(SurfaceState* surface);
 void end_interactive(SeatState* seat);
 void set_keyboard_focus(SeatState* seat, SurfaceState* next);
+bool canvas_focuses_new(Observer* observer, OutputId output, std::uint8_t tag);
 void selection_focus_changed(SeatState* seat, zwayland::server::Client* old_client, zwayland::server::Client* new_client);
 void region_subtract(RegionState* region, Rect cut);
 void configure_layout(Observer* observer, XdgSurfaceState* candidate);
@@ -180,7 +181,9 @@ void focus_xwayland_if_needed(SurfaceState* surface) {
   const auto* role = surface == nullptr ? nullptr : surface->xwayland_surface;
   const bool floating = role != nullptr && role->floating && role->window != nullptr && !role->window->override_redirect;
   if (observer != nullptr && observer->seat->session_lock == nullptr &&
-      (floating || (!observer->external_policy && observer->seat->keyboard_focus == nullptr)))
+      (floating || (!observer->external_policy && observer->seat->keyboard_focus == nullptr) ||
+       (role != nullptr && role->window != nullptr && !role->window->override_redirect &&
+        canvas_focuses_new(observer, role->output, role->tag))))
     set_keyboard_focus(observer->seat, surface);
 }
 #endif
@@ -527,6 +530,13 @@ bool endless_canvas(const Observer* observer) {
   return observer != nullptr && observer->config != nullptr &&
          !observer->external_layout &&
          observer->config->layout.kind == LayoutConfig::Kind::endless_canvas;
+}
+// Canvas windows open in the view center, rarely under the pointer, so they take focus.
+bool canvas_focuses_new(Observer* observer, OutputId output, std::uint8_t tag) {
+  if (!endless_canvas(observer) || observer->external_policy || observer->seat->session_lock != nullptr)
+    return false;
+  const auto* state = output_state(observer, output);
+  return state != nullptr && state->active_tag == tag;
 }
 CanvasViewport* canvas_viewport(Observer* observer, OutputId id, std::uint8_t tag) {
   auto* output = output_state(observer, id);
@@ -985,14 +995,18 @@ bool recenter_canvas_on_surface(Observer* observer, SurfaceState* surface) {
   if (output == nullptr || output->active_tag != tag) return false;
   const auto work = output_work(observer, output_id);
   auto& viewport = output->canvas_viewports[tag - 1];
-  const double x = bounds->x + bounds->width * 0.5 - work.width / (2.0 * viewport.scale);
-  const double y = bounds->y + bounds->height * 0.5 - work.height / (2.0 * viewport.scale);
-  if (viewport.x == x && viewport.y == y) return false;
-  observer->camera.stop();
+  const double center_x = bounds->x + bounds->width * 0.5;
+  const double center_y = bounds->y + bounds->height * 0.5;
+  const bool same_camera = observer->camera_output == output_id && observer->camera_tag == tag;
+  if ((!same_camera || !observer->camera.is_animating()) &&
+      viewport.x + work.width / (2.0 * viewport.scale) == center_x &&
+      viewport.y + work.height / (2.0 * viewport.scale) == center_y) return false;
+  if (!same_camera) observer->camera.stop();
   observer->camera_output = output_id;
   observer->camera_tag = tag;
-  viewport.x = x;
-  viewport.y = y;
+  // Later frames continue the glide from notify_frame_presented.
+  if (!observer->camera.pan_to(viewport, work.width, work.height, center_x, center_y, monotonic_us()))
+    return false;
   configure_canvas_frame(observer, output_id);
   if (observer->event_callback != nullptr) observer->event_callback(observer->event_data, "camera");
   return true;
@@ -2304,7 +2318,10 @@ void surface_commit(zwayland::server::Client*, zwayland::server::Resource* r) {
     if (!was_mapped && x->mapped && x->accepted_width > 1 && x->accepted_height > 1) {
       auto* parent = x->transient_parent == nullptr ? nullptr : x->transient_parent->surface;
       const bool focus_transient = parent != nullptr && root(seat->keyboard_focus) == root(parent);
-      if ((!s->observer->external_policy && seat->keyboard_focus == nullptr) || x->floating || portal_surface(s) || focus_transient) {
+      const bool canvas_new = x->transient_parent == nullptr && s->parent == nullptr &&
+          canvas_focuses_new(s->observer, x->output, x->tag);
+      if ((!s->observer->external_policy && seat->keyboard_focus == nullptr) || x->floating || portal_surface(s) ||
+          focus_transient || canvas_new) {
         auto* old_focus = seat->toplevel_focus;
         set_keyboard_focus(seat, s);
         if (old_focus != nullptr && old_focus != s) notify_surface(old_focus);

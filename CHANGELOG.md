@@ -11,6 +11,13 @@ All notable changes to zwwm are documented here.
 - Built-in renderer shaders are included with `#embed`; the Python embed
   step and CMake `configure_file` template are gone.
 
+### Canvas
+
+- Zoom that stops near 1.0x settles exactly on 1.0x instead of resting at
+  0.9999x and blurring every window.
+- New windows take keyboard focus.
+- Directional focus glides the view to the window instead of teleporting.
+
 ## 1.1.0 - 2026-11-27
 
 ### Highlights
