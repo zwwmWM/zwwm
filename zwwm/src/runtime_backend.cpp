@@ -1772,7 +1772,8 @@ void RuntimeBackend::repaint(DrmOutput& card) {
               frame.shader_time)) {
         backend_scene::camera_geometry(*shadow, *root, surface, tag_bounds);
         backend_scene::subpixel_geometry(*shadow, tag_bounds, tag_root.precise);
-        if (root->layer_priority == 0) {
+        // Canvas windows overlap, so their shadows stay in stacking order.
+        if (root->layer_priority == 0 && !root->canvas_camera) {
           if (!tiled_shadows_at) tiled_shadows_at = frame.draws.size();
           tiled_shadows.push_back(std::move(*shadow));
         } else {
@@ -1794,7 +1795,9 @@ void RuntimeBackend::repaint(DrmOutput& card) {
     frame.draws.back().toplevel_state = (surface.focused ? 1U : 0U) |
         (root->fullscreen ? 2U : 0U) | (surface.popup ? 4U : 0U);
     frame.draws.back().shader_time = frame.shader_time;
-    frame.draws.back().shared_backdrop = root_surface && root->layer_priority == 0 && !root->fullscreen;
+    // Only non-overlapping tiles share one backdrop; canvas windows must see the windows below.
+    frame.draws.back().shared_backdrop = root_surface && root->layer_priority == 0 && !root->fullscreen &&
+        !root->canvas_camera;
     if (root_surface) {
       frame.draws.back().texture_bounds = root_texture_bounds;
       frame.draws.back().texture_corner_radius = root->fullscreen ? 0.0F : inner_radius;
