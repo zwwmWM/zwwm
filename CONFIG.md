@@ -212,6 +212,30 @@ shaders = {
 }
 ```
 
+`shaders/kawase-glass.frag` (installed next to the defaults) is a liquid-glass
+window shader over the dual-Kawase backdrop:
+
+```zw
+kawase_glass = {
+  role = "window"
+  source = "shaders/kawase-glass.frag"
+  values = {
+    radius = 10
+    rounding_power = 2
+    blur_radius = 2
+    blur_passes = 4
+    rim_width = 24            -- lens width in px
+    refraction = 16           -- bend in px at the edge
+    chromatic_centi_px = 150  -- colour fringe in hundredths of a px
+    tint_per_mille = 1000
+    client_opacity = 100      -- keep equal to the window rule's opacity
+  }
+}
+```
+
+Window shaders draw popups and subsurfaces without backdrop; subsurfaces are
+still clipped to the window's rounded corners.
+
 Relative paths are resolved beside the active `config.zw`. When neither
 `ZWWM_CONFIG` nor a user config exists, zwwm creates
 `$XDG_CONFIG_HOME/zwwm/config.zw` (or `$HOME/.config/zwwm/config.zw`) and copies
