@@ -17,6 +17,7 @@ All notable changes to zwwm are documented here.
   0.9999x and blurring every window.
 - New windows take keyboard focus.
 - Directional focus glides the view to the window instead of teleporting.
+- Super+Shift+middle-click moves a window's cluster.
 
 ## 1.1.0 - 2026-11-27
 
