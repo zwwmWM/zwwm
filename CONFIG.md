@@ -233,8 +233,7 @@ kawase_glass = {
 }
 ```
 
-Window shaders draw popups and subsurfaces without backdrop; subsurfaces are
-still clipped to the window's rounded corners.
+Window shaders draw popups without backdrop.
 
 Relative paths are resolved beside the active `config.zw`. When neither
 `ZWWM_CONFIG` nor a user config exists, zwwm creates
