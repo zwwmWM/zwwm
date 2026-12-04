@@ -517,6 +517,7 @@ install_data('zwwm/data/config.zw', install_dir: get_option('datadir') / 'zwwm')
 install_data('zwwm/data/background.png', install_dir: get_option('datadir') / 'zwwm/background')
 install_data(
   'zwwm/data/shaders/window.frag',
+  'zwwm/data/shaders/kawase-glass.frag',
   'zwwm/data/shaders/border.frag',
   'zwwm/data/shaders/background.frag',
   'zwwm/data/shaders/shadow.frag',
@@ -525,6 +526,7 @@ install_data(
 )
 install_data(
   'zwwm/data/shaders/window.frag',
+  'zwwm/data/shaders/kawase-glass.frag',
   'zwwm/data/shaders/border.frag',
   'zwwm/data/shaders/background.frag',
   'zwwm/data/shaders/shadow.frag',
