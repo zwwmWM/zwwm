@@ -1028,8 +1028,7 @@ void configure_canvas_layout(Observer* observer, XdgSurfaceState* candidate) {
                                 x->window_geometry_set ? x->window_geometry.width : x->accepted_width,
                                 x->window_geometry_set ? x->window_geometry.height : x->accepted_height, border);
       Rect bounds;
-      std::uint32_t states = kSuppressClientDecorations |
-          (observer->seat->toplevel_focus == surface ? kActivatedState : 0U);
+      std::uint32_t states = (observer->seat->toplevel_focus == surface ? kActivatedState : 0U);
       if (x->fullscreen) {
         bounds = output_work(observer, x->output, true);
         states |= kFullscreenState;
@@ -1052,7 +1051,8 @@ void configure_canvas_layout(Observer* observer, XdgSurfaceState* candidate) {
       const bool state_changed = x->configured_states != states;
       x->tile_bounds = bounds;
       x->content_bounds = assigned;
-      const bool client_sized = !x->fullscreen && x->floating && x->auto_placed &&
+      // Canvas toplevels choose their initial size, including non-floating windows.
+      const bool client_sized = !x->fullscreen && x->auto_placed &&
           (x->accepted_width <= 1 || x->accepted_height <= 1);
       if (!(observer->canvas_frame && x->output == observer->canvas_frame_output))
         send_configure(x, client_sized ? 0 : static_cast<std::int32_t>(client_content.size.width),
@@ -3634,6 +3634,19 @@ bool CompositorServer::set_config(std::shared_ptr<const RuntimeConfig> config) {
       .max_zoom = impl_->config->layout.max_zoom_per_mille / 1000.0,
       .zoom_step = 1.1
   });
+  impl_->observer.camera.stop();
+  for (auto& output : impl_->outputs) {
+    const auto work = output_work(&impl_->observer, output->info.id);
+    for (auto& viewport : output->canvas_viewports) {
+      const double scale = std::clamp(viewport.scale,
+          impl_->config->layout.min_zoom_per_mille / 1000.0,
+          impl_->config->layout.max_zoom_per_mille / 1000.0);
+      if (scale == viewport.scale) continue;
+      viewport.x += work.width / (2.0 * viewport.scale) - work.width / (2.0 * scale);
+      viewport.y += work.height / (2.0 * viewport.scale) - work.height / (2.0 * scale);
+      viewport.scale = scale;
+    }
+  }
   if (keyboard_changed) publish_keymap(&impl_->seat_state);
   auto outputs = this->outputs();
   for (auto& output : outputs) {
@@ -5303,7 +5316,19 @@ void CompositorServer::pointer_button(std::uint32_t time, std::uint32_t button, 
   }
   SurfaceState* target = seat.pointer_grab != nullptr ? seat.pointer_grab : seat.pointer_focus;
   auto* target_root = root(target);
-  if (state == protocol::WL_POINTER_BUTTON_STATE_PRESSED && button == BTN_LEFT &&
+  const bool super = seat.xkb_state_handle != nullptr &&
+      xkb_state_mod_name_is_active(seat.xkb_state_handle, XKB_MOD_NAME_LOGO, XKB_STATE_MODS_EFFECTIVE) != 0;
+  const bool shift = seat.xkb_state_handle != nullptr &&
+      xkb_state_mod_name_is_active(seat.xkb_state_handle, XKB_MOD_NAME_SHIFT, XKB_STATE_MODS_EFFECTIVE) != 0;
+  const bool canvas = endless_canvas(&impl_->observer);
+  const std::uint32_t move_button = canvas ? BTN_MIDDLE : BTN_LEFT;
+  if (state == protocol::WL_POINTER_BUTTON_STATE_PRESSED && canvas && super && shift &&
+      button == BTN_MIDDLE && seat.session_lock == nullptr && !seat.cluster_armed &&
+      target_root != nullptr && managed_surface(target_root)) {
+    set_keyboard_focus(&seat, target_root);
+    (void)dispatch_action("movecluster", "", nullptr);
+  }
+  if (state == protocol::WL_POINTER_BUTTON_STATE_PRESSED && (button == BTN_LEFT || (canvas && super && shift && button == BTN_MIDDLE)) &&
       seat.cluster_armed && seat.session_lock == nullptr) {
     auto* output = output_state(&impl_->observer, seat.cluster_output);
     if (output != nullptr && output->active_tag == seat.cluster_tag && !seat.cluster_members.empty()) {
@@ -5358,7 +5383,7 @@ void CompositorServer::pointer_button(std::uint32_t time, std::uint32_t button, 
   }
   const bool background = target == nullptr || (target_root != nullptr && target_root->layer_surface != nullptr &&
       target_root->layer_surface->current.layer == protocol::ZWWM_LAYER_SHELL_V1_LAYER_BACKGROUND);
-  if (state == protocol::WL_POINTER_BUTTON_STATE_PRESSED && button == BTN_LEFT && background &&
+  if (state == protocol::WL_POINTER_BUTTON_STATE_PRESSED && button == BTN_LEFT && (background || super) &&
       seat.session_lock == nullptr && endless_canvas(&impl_->observer)) {
     auto* output = output_state(&impl_->observer, impl_->active_output);
     if (output != nullptr) {
@@ -5389,10 +5414,8 @@ void CompositorServer::pointer_button(std::uint32_t time, std::uint32_t button, 
     }
     return;
   }
-  const bool super = seat.xkb_state_handle != nullptr &&
-      xkb_state_mod_name_is_active(seat.xkb_state_handle, XKB_MOD_NAME_LOGO, XKB_STATE_MODS_EFFECTIVE) != 0;
   if (state == protocol::WL_POINTER_BUTTON_STATE_PRESSED && seat.session_lock == nullptr && super &&
-      (button == BTN_LEFT || button == BTN_RIGHT)) {
+      (button == move_button || button == BTN_RIGHT)) {
     auto* top = root(target);
     auto* xdg = top == nullptr ? nullptr : top->xdg_surface;
 #ifdef ZWWM_XWAYLAND
