@@ -1028,7 +1028,8 @@ void configure_canvas_layout(Observer* observer, XdgSurfaceState* candidate) {
                                 x->window_geometry_set ? x->window_geometry.width : x->accepted_width,
                                 x->window_geometry_set ? x->window_geometry.height : x->accepted_height, border);
       Rect bounds;
-      std::uint32_t states = (observer->seat->toplevel_focus == surface ? kActivatedState : 0U);
+      std::uint32_t states = kSuppressClientDecorations |
+          (observer->seat->toplevel_focus == surface ? kActivatedState : 0U);
       if (x->fullscreen) {
         bounds = output_work(observer, x->output, true);
         states |= kFullscreenState;
@@ -5321,7 +5322,6 @@ void CompositorServer::pointer_button(std::uint32_t time, std::uint32_t button, 
   const bool shift = seat.xkb_state_handle != nullptr &&
       xkb_state_mod_name_is_active(seat.xkb_state_handle, XKB_MOD_NAME_SHIFT, XKB_STATE_MODS_EFFECTIVE) != 0;
   const bool canvas = endless_canvas(&impl_->observer);
-  const std::uint32_t move_button = canvas ? BTN_MIDDLE : BTN_LEFT;
   if (state == protocol::WL_POINTER_BUTTON_STATE_PRESSED && canvas && super && shift &&
       button == BTN_MIDDLE && seat.session_lock == nullptr && !seat.cluster_armed &&
       target_root != nullptr && managed_surface(target_root)) {
@@ -5383,7 +5383,7 @@ void CompositorServer::pointer_button(std::uint32_t time, std::uint32_t button, 
   }
   const bool background = target == nullptr || (target_root != nullptr && target_root->layer_surface != nullptr &&
       target_root->layer_surface->current.layer == protocol::ZWWM_LAYER_SHELL_V1_LAYER_BACKGROUND);
-  if (state == protocol::WL_POINTER_BUTTON_STATE_PRESSED && button == BTN_LEFT && (background || super) &&
+  if (state == protocol::WL_POINTER_BUTTON_STATE_PRESSED && button == BTN_LEFT && background &&
       seat.session_lock == nullptr && endless_canvas(&impl_->observer)) {
     auto* output = output_state(&impl_->observer, impl_->active_output);
     if (output != nullptr) {
@@ -5415,7 +5415,7 @@ void CompositorServer::pointer_button(std::uint32_t time, std::uint32_t button, 
     return;
   }
   if (state == protocol::WL_POINTER_BUTTON_STATE_PRESSED && seat.session_lock == nullptr && super &&
-      (button == move_button || button == BTN_RIGHT)) {
+      (button == BTN_LEFT || button == BTN_RIGHT)) {
     auto* top = root(target);
     auto* xdg = top == nullptr ? nullptr : top->xdg_surface;
 #ifdef ZWWM_XWAYLAND
