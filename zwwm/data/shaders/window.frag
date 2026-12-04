@@ -13,12 +13,6 @@ void main() {
     zwwm_out = color * zwwm.opacity;
     return;
   }
-  // Subsurfaces (only the root has a texture rect) skip the backdrop but keep the window's rounded clip.
-  if ((zwwm.flags & ZWWM_HAS_TEXTURE_RECT) == 0u) {
-    float clip_edge = zwwm_rounded_rect_distance(zwwm_position - zwwm.clip_rect.xy, zwwm.clip_rect.zw, zwwm.clip_radius);
-    zwwm_out = color * zwwm.opacity * clamp(0.5 - clip_edge, 0.0, 1.0);
-    return;
-  }
   vec3 backdrop = zwwm_blurred_backdrop(clamp(zwwm_screen_uv(), vec2(0.0), vec2(1.0))).rgb;
   color += vec4(backdrop, 1.0) * (1.0 - color.a);
   float coverage = clamp(0.5 - zwwm_rounded_rect_distance(zwwm_position - zwwm.clip_rect.xy, zwwm.clip_rect.zw,

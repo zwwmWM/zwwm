@@ -48,13 +48,6 @@ void main() {
     zwwm_out = client * zwwm.opacity;
     return;
   }
-  // Subsurfaces (only the root has a texture rect) skip the glass but keep the window's rounded clip.
-  if ((zwwm.flags & ZWWM_HAS_TEXTURE_RECT) == 0u) {
-    float clip_edge = shape(zwwm_position - zwwm.clip_rect.xy - zwwm.clip_rect.zw * 0.5, max(zwwm.clip_rect.zw, vec2(1.0)) * 0.5,
-                         zwwm.clip_radius, clamp(float(config.rounding_power), 1.0, 16.0));
-    zwwm_out = client * zwwm.opacity * clamp(0.5 - clip_edge, 0.0, 1.0);
-    return;
-  }
 
   vec2 half_size = max(zwwm.clip_rect.zw, vec2(1.0)) * 0.5;
   vec2 point = zwwm_position - zwwm.clip_rect.xy - half_size;
