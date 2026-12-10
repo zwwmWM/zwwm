@@ -18,7 +18,9 @@
 , libinput
 , libpng
 , libxkbcommon
+, libXau
 , libXcursor
+, libXdmcp
 , libxcb
 , pipewire
 , seatd
@@ -26,6 +28,7 @@
 , vw
 , xdg-desktop-portal
 , xdg-desktop-portal-gtk
+, xorgproto
 , xwayland
 }:
 
@@ -82,7 +85,9 @@ stdenv.mkDerivation {
     systemdLibs
     vw
     xdg-desktop-portal
-  ] ++ lib.optional xwaylandSupport libxcb;
+    # Qt used to bring these in: xcursor.pc needs xproto, xcb.pc needs xau and xdmcp.
+    xorgproto
+  ] ++ lib.optionals xwaylandSupport [ libxcb libXau libXdmcp ];
 
   cmakeFlags = [
     (lib.cmakeBool "XWAYLAND_ENABLE" xwaylandSupport)
