@@ -16,6 +16,9 @@ The screen is frozen while you choose. Captures go to
 `--no-copy` skip either, `--cursor` includes the pointer and `--delay SEC`
 waits first. In the overlay, `r`, `w` and `s` switch modes and Escape cancels.
 
+The overlay uses blxshell's generated colours and font when they exist, like
+the portal.
+
 Window captures need zwwm's capture token, which vw presents on its own; they
 contain only the window, without borders or effects. The clipboard is held
 through wlr-data-control by a background copy of the program until another

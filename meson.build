@@ -411,12 +411,13 @@ if vw_dep.found()
       'zwwm-ui/src/file_browser.cpp',
       'zwwm-ui/src/pixels.cpp',
       'zwwm-ui/src/selection.cpp',
+      'zwwm-ui/src/theme.cpp',
     ],
     include_directories: [zwwm_ui_inc, include_directories('zwwm-ui/vendor', is_system: true)],
-    dependencies: vw_dep,
+    dependencies: [vw_dep, inotify],
     cpp_args: vw_cpp,
   )
-  zwwm_ui_dep = declare_dependency(link_with: zwwm_ui, include_directories: zwwm_ui_inc, dependencies: vw_dep)
+  zwwm_ui_dep = declare_dependency(link_with: zwwm_ui, include_directories: zwwm_ui_inc, dependencies: [vw_dep, inotify])
 
   portal_helper = executable(
     'xdg-desktop-portal-zwwm',

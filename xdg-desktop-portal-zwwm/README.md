@@ -9,6 +9,12 @@ inherited socket; capture rights end when the process or connection goes away.
 Its dialogs are drawn with [vw](https://github.com/binarylinuxx/vw), through the
 widgets in `zwwm-ui/`, on the same event loop as D-Bus (sd-bus) and capture.
 
+With [blxshell](https://github.com/binarylinuxx/blxshell)'s generated Matugen
+scheme (`~/.local/state/blxshell/matugen-colours.json`) the dialogs take its
+colours, in the mode and utility font set in `~/.config/blxshell/config.json`,
+and follow it live when the wallpaper or mode changes. Without it they keep a
+built-in dark palette.
+
 ## Screenshot
 
 - Interactive requests freeze every output and show the selection overlay:
@@ -36,7 +42,9 @@ hidden files, filters (globs, and common MIME types by extension) and choices.
 
 ## Settings
 
-Only `org.freedesktop.appearance` `color-scheme`, fixed to dark.
+`org.freedesktop.appearance`: `color-scheme` follows blxshell's mode (dark
+without blxshell), and `accent-color` is its primary colour while its scheme
+exists. Changes are announced with `SettingChanged`.
 
 ## Dependencies
 
