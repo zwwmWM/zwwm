@@ -295,6 +295,8 @@ struct RuntimeBackend::DrmOutput {
   renderer::TextureRef cursor_texture;
   renderer::TextureRef capture_texture;
   renderer::TextureRef capture_cursor_texture;
+  // capture_texture is 10-bit (XBGR2101010), composing for a 10-bit scanout.
+  bool capture_ten_bit = false;
   std::int32_t cursor_width = 0, cursor_height = 0, cursor_hotspot_x = 0, cursor_hotspot_y = 0;
   std::vector<std::uint32_t> cursor_pixels;
   std::uint64_t cursor_serial = 0;
@@ -765,12 +767,14 @@ bool RuntimeBackend::capture_output(OutputCapture& capture, bool overlay_cursor)
   capture.output = selected->output.id;
   capture.width = static_cast<std::uint32_t>(selected->mode.hdisplay);
   capture.height = static_cast<std::uint32_t>(selected->mode.vdisplay);
+  capture.ten_bit = selected->capture_ten_bit;
   renderer::TextureRef capture_texture = selected->capture_texture;
   if (overlay_cursor && cursor_visible_) {
     if (selected->cursor_texture == nullptr) return false;
     auto& composed = selected->capture_cursor_texture;
-    if (composed == nullptr || composed->width() != capture.width || composed->height() != capture.height)
-      composed = renderer.create_target({capture.width, capture.height});
+    if (composed == nullptr || composed->width() != capture.width || composed->height() != capture.height ||
+        composed->format() != capture_texture->format())
+      composed = renderer.create_target({capture.width, capture.height}, capture.ten_bit);
     if (composed == nullptr) return false;
     renderer::FramePlan cursor_frame;
     cursor_frame.draws.push_back({std::numeric_limits<std::uint64_t>::max(),
@@ -793,7 +797,8 @@ bool RuntimeBackend::capture_output(OutputCapture& capture, bool overlay_cursor)
     capture = {};
     return false;
   }
-  for (auto& pixel : capture.pixels) pixel |= 0xff000000U;
+  const std::uint32_t opaque = capture.ten_bit ? 0xc0000000U : 0xff000000U;
+  for (auto& pixel : capture.pixels) pixel |= opaque;
   return true;
 }
 void RuntimeBackend::store_capture_surface(const ShmBufferView& buffer) {
@@ -905,12 +910,17 @@ bool RuntimeBackend::capture_toplevel(std::uint64_t id, OutputCapture& capture, 
                              static_cast<std::uint32_t>(selected->cursor_height)}},
                            1.0F, {1.0F, 1.0F, 1.0F, 1.0F}, selected->cursor_texture});
   }
-  if (frame.draws.empty() || !selected->device->renderer->render_pixels(
-          frame, {capture.width, capture.height}, &capture.pixels)) {
+  // Composed at the output's precision, so 10-bit clients keep their depth.
+  auto& renderer = *selected->device->renderer;
+  capture.ten_bit = selected->capture_ten_bit;
+  const auto target = frame.draws.empty() ? nullptr : renderer.create_target({capture.width, capture.height}, capture.ten_bit);
+  if (target == nullptr || !renderer.render(frame, target, std::array<float, 4>{0.0F, 0.0F, 0.0F, 1.0F}) ||
+      !renderer.read_pixels(target, &capture.pixels)) {
     capture = {};
     return false;
   }
-  for (auto& pixel : capture.pixels) pixel |= 0xff000000U;
+  const std::uint32_t opaque = capture.ten_bit ? 0xc0000000U : 0xff000000U;
+  for (auto& pixel : capture.pixels) pixel |= opaque;
   return true;
 }
 bool RuntimeBackend::supports_embedded_cursor() const {
@@ -1863,9 +1873,13 @@ void RuntimeBackend::repaint(DrmOutput& card) {
   if (next < 0) { card.needs_repaint = true; return; }
   auto& buffer = card.scanout[static_cast<std::size_t>(next)];
   auto& renderer = *device.renderer;
+  // Composed at the scanout's depth, so a 10-bit output keeps its precision.
+  const bool ten_bit = card.scanout_bit_depth == 10;
   if (card.capture_texture == nullptr || card.capture_texture->width() != physical.width ||
-      card.capture_texture->height() != physical.height)
-    card.capture_texture = renderer.create_target(physical);
+      card.capture_texture->height() != physical.height || card.capture_ten_bit != ten_bit) {
+    card.capture_texture = renderer.create_target(physical, ten_bit);
+    card.capture_ten_bit = ten_bit;
+  }
   if (card.capture_texture == nullptr) {
     last_error_ = "could not allocate the offscreen frame: " + renderer.last_error();
     std::fprintf(stderr, "zwwm: %s\n", last_error_.c_str());

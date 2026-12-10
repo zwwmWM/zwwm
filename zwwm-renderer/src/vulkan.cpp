@@ -32,6 +32,8 @@ namespace {
 namespace gl = detail::gl;
 
 constexpr VkFormat kTextureFormat = VK_FORMAT_B8G8R8A8_UNORM;
+// Composition target for 10-bit outputs; Vulkan requires it to be renderable and blendable.
+constexpr VkFormat kDeepTargetFormat = VK_FORMAT_A2B10G10R10_UNORM_PACK32;
 constexpr VkDeviceSize kUniformChunk = 1U << 20U;
 constexpr std::uint32_t kPoolSets = 256;
 constexpr std::uint32_t kMaximumTextures = 4096;
@@ -789,8 +791,9 @@ struct VulkanRenderer::State {
     return snapshots.back();
   }
 
-  TextureRef make_target(std::uint32_t width, std::uint32_t height, std::string* error = nullptr) {
-    return vlk::Image::create(device, width, height, kTextureFormat, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, error);
+  TextureRef make_target(std::uint32_t width, std::uint32_t height, std::string* error = nullptr,
+                         VkFormat format = kTextureFormat) {
+    return vlk::Image::create(device, width, height, format, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, error);
   }
 
   void keep(const TextureRef& texture) {
@@ -1012,10 +1015,13 @@ struct VulkanRenderer::State {
     const auto& target = batch->target;
     if (target == nullptr || (target->usage() & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) == 0 || target->external())
       return false;
-    const bool same_format = target->format() == kTextureFormat;
+    // A 10-bit target keeps its precision in the copy.
+    const VkFormat format = target->format() == kDeepTargetFormat ? kDeepTargetFormat : kTextureFormat;
+    const bool same_format = target->format() == format;
     if (!same_format && !supports_blit(target->format())) return false;
-    if (destination == nullptr || destination->width() != target->width() || destination->height() != target->height()) {
-      destination = make_target(target->width(), target->height());
+    if (destination == nullptr || destination->width() != target->width() || destination->height() != target->height() ||
+        destination->format() != format) {
+      destination = make_target(target->width(), target->height(), nullptr, format);
       if (destination == nullptr) return false;
     }
     end_rendering();
@@ -1280,14 +1286,14 @@ std::vector<std::pair<std::uint32_t, std::uint64_t>> VulkanRenderer::dmabuf_form
   return state_->device->sampled_dmabuf_formats();
 }
 
-TextureRef VulkanRenderer::create_target(Size size) {
+TextureRef VulkanRenderer::create_target(Size size, bool ten_bit) {
   if (!ready() || size.width == 0 || size.height == 0) return nullptr;
-  return state_->make_target(size.width, size.height, &last_error_);
+  return state_->make_target(size.width, size.height, &last_error_, ten_bit ? kDeepTargetFormat : kTextureFormat);
 }
 
 TextureRef VulkanRenderer::snapshot(const TextureRef& source) {
   if (!ready() || source == nullptr) return nullptr;
-  auto copy_target = create_target({source->width(), source->height()});
+  auto copy_target = create_target({source->width(), source->height()}, source->format() == kDeepTargetFormat);
   if (copy_target == nullptr || !copy(source, copy_target)) return nullptr;
   const bool own_batch = !recording();
   if (own_batch && !begin()) return nullptr;

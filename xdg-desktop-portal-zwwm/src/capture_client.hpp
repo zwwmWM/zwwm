@@ -27,11 +27,12 @@ struct MonitorSource {
   int transform = 0;
 };
 
-// One captured frame: XRGB8888 rows, top row first.
+// One captured frame, top row first: XRGB8888 words, or XBGR2101010 from a 10-bit output.
 struct CaptureFrame {
   std::uint32_t width = 0;
   std::uint32_t height = 0;
   std::vector<std::uint32_t> xrgb;
+  bool ten_bit = false;
   std::uint64_t seconds = 0;
   std::uint32_t nanoseconds = 0;
 };

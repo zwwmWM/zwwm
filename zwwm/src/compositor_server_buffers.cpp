@@ -88,7 +88,9 @@ void create_buffer(zwayland::server::Client* client, zwayland::server::Resource*
   auto* pool = resource->data<Pool>();
   const bool valid = offset >= 0 && width > 0 && height > 0 &&
                      width <= std::numeric_limits<std::int32_t>::max() / 4 && stride >= width * 4 &&
-                     (format == protocol::WL_SHM_FORMAT_ARGB8888 || format == protocol::WL_SHM_FORMAT_XRGB8888);
+                     (format == protocol::WL_SHM_FORMAT_ARGB8888 || format == protocol::WL_SHM_FORMAT_XRGB8888 ||
+                      // Not advertised: for capture clients that copy 10-bit outputs.
+                      format == protocol::WL_SHM_FORMAT_XBGR2101010);
   const auto end = valid ? static_cast<std::uint64_t>(offset) + static_cast<std::uint64_t>(stride) * height
                          : std::numeric_limits<std::uint64_t>::max();
   if (!valid || end > pool->size) {
@@ -457,8 +459,11 @@ bool copy_shm_capture_buffer(zwayland::server::Resource* resource, const OutputC
       height > capture.height - source_y)
     return false;
   auto* buffer = resource->data<Buffer>();
+  // A 10-bit capture fills either a matching buffer or, converted, an XRGB8888 one.
+  const bool convert = capture.ten_bit && buffer != nullptr && buffer->format == protocol::WL_SHM_FORMAT_XRGB8888;
+  const std::uint32_t native = capture.ten_bit ? protocol::WL_SHM_FORMAT_XBGR2101010 : protocol::WL_SHM_FORMAT_XRGB8888;
   if (buffer == nullptr || buffer->pool == nullptr ||
-      buffer->format != protocol::WL_SHM_FORMAT_XRGB8888 || buffer->width != static_cast<std::int32_t>(width) ||
+      (buffer->format != native && !convert) || buffer->width != static_cast<std::int32_t>(width) ||
       buffer->height != static_cast<std::int32_t>(height) ||
       buffer->stride != static_cast<std::int32_t>(width * 4U) || buffer->offset < 0 ||
       buffer->pool->mapping == nullptr ||
@@ -469,10 +474,20 @@ bool copy_shm_capture_buffer(zwayland::server::Resource* resource, const OutputC
       bytes > buffer->pool->size - static_cast<std::size_t>(buffer->offset))
     return false;
   auto* destination = static_cast<std::uint8_t*>(buffer->pool->mapping) + buffer->offset;
-  for (std::uint32_t row = 0; row < height; ++row)
-    std::memcpy(destination + static_cast<std::size_t>(row) * buffer->stride,
-                capture.pixels.data() + static_cast<std::size_t>(source_y + row) * capture.width + source_x,
-                static_cast<std::size_t>(width) * sizeof(std::uint32_t));
+  for (std::uint32_t row = 0; row < height; ++row) {
+    const std::uint32_t* source = capture.pixels.data() + static_cast<std::size_t>(source_y + row) * capture.width + source_x;
+    auto* target = destination + static_cast<std::size_t>(row) * buffer->stride;
+    if (!convert) {
+      std::memcpy(target, source, static_cast<std::size_t>(width) * sizeof(std::uint32_t));
+      continue;
+    }
+    for (std::uint32_t x = 0; x < width; ++x) {
+      const std::uint32_t word = source[x];
+      const auto eight = [word](unsigned shift) { return (((word >> shift) & 0x3ffU) * 255U + 511U) / 1023U; };
+      const std::uint32_t pixel = 0xff000000U | (eight(0) << 16U) | (eight(10) << 8U) | eight(20);
+      std::memcpy(target + static_cast<std::size_t>(x) * 4U, &pixel, sizeof(pixel));
+    }
+  }
   return true;
 }
 

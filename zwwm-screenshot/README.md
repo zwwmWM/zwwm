@@ -10,7 +10,8 @@ zwwm-screenshot output     # the first output (or --output NAME) at once
 zwwm-screenshot pick       # pick a colour: prints and copies #rrggbb
 ```
 
-The screen is frozen while you choose. Captures go to
+The screen is frozen while you choose. On a 10-bit output (`bit-depth = 10`)
+the capture keeps all ten bits and is saved as a 16-bit PNG. Captures go to
 `$XDG_PICTURES_DIR/Screenshots` and onto the clipboard as `image/png`;
 `-o PATH` saves elsewhere (`-o -` writes to stdout), `--no-save` and
 `--no-copy` skip either, `--cursor` includes the pointer and `--delay SEC`

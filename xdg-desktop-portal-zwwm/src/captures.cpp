@@ -1,9 +1,12 @@
 #include "captures.hpp"
 
+#include "loop.hpp"
+
+#include <chrono>
 #include <memory>
 #include <utility>
 
-Captures::Captures(CaptureClient& client) : client_(client) {
+Captures::Captures(CaptureClient& client, Loop& loop) : client_(client), loop_(loop) {
   client_.on_captured = [this](std::uint64_t id, CaptureFrame frame) { finish(id, std::move(frame)); };
   client_.on_failed = [this](std::uint64_t id) { finish(id, std::nullopt); };
 }
@@ -11,14 +14,24 @@ Captures::Captures(CaptureClient& client) : client_(client) {
 void Captures::finish(std::uint64_t id, std::optional<CaptureFrame> frame) {
   const auto found = pending_.find(id);
   if (found == pending_.end()) return;
-  Done done = std::move(found->second);
+  Pending& request = found->second;
+  if (!frame && request.toplevel != 0 && ++request.attempts < 20) {
+    request.timer = loop_.after(std::chrono::milliseconds(50), [this, id] {
+      const auto again = pending_.find(id);
+      if (again == pending_.end()) return;
+      again->second.timer = 0;
+      if (!client_.request_toplevel(id, again->second.toplevel, again->second.cursor)) finish(id, std::nullopt);
+    });
+    return;
+  }
+  Done done = std::move(request.done);
   pending_.erase(found);
   if (done) done(std::move(frame));
 }
 
 std::uint64_t Captures::output(std::uint64_t output, bool cursor, Done done) {
   const std::uint64_t id = next_++;
-  pending_.emplace(id, std::move(done));
+  pending_.emplace(id, Pending{.done = std::move(done)});
   if (client_.request_output(id, output, cursor)) return id;
   pending_.erase(id);
   return 0;
@@ -26,14 +39,18 @@ std::uint64_t Captures::output(std::uint64_t output, bool cursor, Done done) {
 
 std::uint64_t Captures::toplevel(std::uint64_t toplevel, bool cursor, Done done) {
   const std::uint64_t id = next_++;
-  pending_.emplace(id, std::move(done));
+  pending_.emplace(id, Pending{.done = std::move(done), .toplevel = toplevel, .cursor = cursor});
   if (client_.request_toplevel(id, toplevel, cursor)) return id;
   pending_.erase(id);
   return 0;
 }
 
 void Captures::cancel(std::uint64_t id) {
-  if (pending_.erase(id) != 0) client_.cancel(id);
+  const auto found = pending_.find(id);
+  if (found == pending_.end()) return;
+  if (found->second.timer != 0) loop_.cancel(found->second.timer);
+  pending_.erase(found);
+  client_.cancel(id);
 }
 
 void Captures::freeze(std::function<void(std::optional<std::vector<zwui::ScreenFrame>>)> done) {
@@ -74,5 +91,17 @@ std::vector<zwui::WindowBox> Captures::windows() const {
 }
 
 vw::Bitmap to_bitmap(const CaptureFrame& frame) {
+  if (frame.ten_bit) return zwui::from_xbgr2101010(frame.xrgb.data(), frame.width, frame.height, frame.width * 4U, false);
   return zwui::from_xrgb(frame.xrgb.data(), frame.width, frame.height, frame.width * 4U, false);
+}
+
+std::vector<std::uint32_t> to_xrgb8888(const CaptureFrame& frame) {
+  if (!frame.ten_bit) return frame.xrgb;
+  std::vector<std::uint32_t> pixels(frame.xrgb.size());
+  for (std::size_t index = 0; index < pixels.size(); ++index) {
+    const std::uint32_t word = frame.xrgb[index];
+    const auto eight = [word](unsigned shift) { return (((word >> shift) & 0x3ffU) * 255U + 511U) / 1023U; };
+    pixels[index] = 0xff000000U | (eight(0) << 16U) | (eight(10) << 8U) | eight(20);
+  }
+  return pixels;
 }

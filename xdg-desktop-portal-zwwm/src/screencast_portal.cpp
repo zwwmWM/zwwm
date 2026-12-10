@@ -351,7 +351,7 @@ void ScreenCastPortal::captured(const std::string& path, std::optional<CaptureFr
   if (session.stage == Stage::starting) return begin_pipewire(session, std::move(*frame));
   if (session.stage != Stage::active) return;
   if (frame->width != session.width || frame->height != session.height) return close_session(path, true);
-  session.stream->submit(frame->xrgb, frame->seconds, frame->nanoseconds);
+  session.stream->submit(to_xrgb8888(*frame), frame->seconds, frame->nanoseconds);
   session.pipewire_ready = false;
   maybe_capture(session);
 }
@@ -373,7 +373,7 @@ void ScreenCastPortal::begin_pipewire(Session& session, CaptureFrame frame) {
     current.pipewire_ready = true;
     current.presentation_pending = true;
     if (!current.first_frame.xrgb.empty()) {
-      if (current.stream->submit(current.first_frame.xrgb, current.first_frame.seconds,
+      if (current.stream->submit(to_xrgb8888(current.first_frame), current.first_frame.seconds,
                                  current.first_frame.nanoseconds))
         current.first_frame = {};
       current.pipewire_ready = false;

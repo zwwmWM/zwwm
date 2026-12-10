@@ -110,6 +110,20 @@ int pick_color(const Settings& settings, const std::string& self, const std::arr
   return EXIT_SUCCESS;
 }
 
+// zwwm draws a window for capture only once it is asked for, so the first
+// requests can fail; the frozen screen stands in if they all do.
+vw::Bitmap capture_window(const zwui::SelectionResult& result, bool cursor) {
+  for (int attempt = 0; attempt < 20; ++attempt) {
+    try {
+      vw::Bitmap image = vw::capture_window(result.window, cursor);
+      if (!image.empty()) return image;
+    } catch (const std::exception&) {
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  }
+  return result.pixels;
+}
+
 std::optional<Settings> parse(int argc, char** argv) {
   Settings settings;
   for (int index = 1; index < argc; ++index) {
@@ -204,7 +218,7 @@ int main(int argc, char** argv) {
       try {
         switch (result->mode) {
           case zwui::SelectMode::color: leave(pick_color(settings, self, result->color));
-          case zwui::SelectMode::window: leave(deliver(settings, self, vw::capture_window(result->window, settings.cursor)));
+          case zwui::SelectMode::window: leave(deliver(settings, self, capture_window(*result, settings.cursor)));
           case zwui::SelectMode::region:
           case zwui::SelectMode::output: leave(deliver(settings, self, result->pixels));
         }
