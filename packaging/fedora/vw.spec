@@ -4,7 +4,7 @@ Name:           vw
 Version:        %{vw_version}
 Release:        1%{?dist}
 Summary:        C++23 Wayland widget library with its own Vulkan renderer
-License:        BSD-3-Clause AND MIT
+License:        BSD-3-Clause
 URL:            https://github.com/binarylinuxx/vw
 
 %global debug_package %{nil}

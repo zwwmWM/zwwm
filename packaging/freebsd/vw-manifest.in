@@ -5,6 +5,6 @@ desc: "vw draws bars, docks, launchers, lock screens and windows on Wayland with
 maintainer: "zwwmWM@users.noreply.github.com"
 www: "https://github.com/binarylinuxx/vw"
 prefix: /usr/local
-licenselogic: multi
-licenses: [BSD3CLAUSE, MIT]
+licenselogic: single
+licenses: [BSD3CLAUSE]
 categories: [x11-toolkits, wayland]

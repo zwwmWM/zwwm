@@ -57,4 +57,3 @@ mkdir -p "$stage$prefix"
 done
 mkdir -p "$stage$prefix/share/licenses/vw"
 cp "$work/vw-src/LICENSE" "$stage$prefix/share/licenses/vw/LICENSE"
-cp "$qjs/LICENSE" "$stage$prefix/share/licenses/vw/LICENSE.quickjs"

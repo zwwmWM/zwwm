@@ -21,8 +21,7 @@ for package in vw vw-dev; do
   root=$runtime
   [[ $package == vw-dev ]] && root=$dev
   mkdir -p "$root/usr/share/doc/$package"
-  cat "$VW_STAGE"/usr/share/licenses/vw/LICENSE "$VW_STAGE"/usr/share/licenses/vw/LICENSE.quickjs \
-    >"$root/usr/share/doc/$package/copyright"
+  cp "$VW_STAGE"/usr/share/licenses/vw/LICENSE "$root/usr/share/doc/$package/copyright"
 done
 
 # dpkg-shlibdeps only runs next to a debian/control file, with paths relative to it.
