@@ -1,225 +1,443 @@
 #include "screencast_portal.hpp"
 
-#include "capture_client.hpp"
-#include "pipewire_stream.hpp"
-#include "screenshot_portal.hpp"
+#include "captures.hpp"
+#include "dialogs.hpp"
+#include "loop.hpp"
 
-#include <QDBusConnection>
-#include <QDBusError>
-#include <QDBusMetaType>
-#include <QDBusServiceWatcher>
-#include <QDialog>
-#include <QDialogButtonBox>
-#include <QCheckBox>
-#include <QIcon>
-#include <QLabel>
-#include <QListWidget>
-#include <QPushButton>
-#include <QTimer>
-#include <QVBoxLayout>
+#include <zwwm-ui/controls.hpp>
+#include <zwwm-ui/theme.hpp>
 
-#include <vector>
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <utility>
 
 namespace {
-constexpr quint32 kMonitor = 1;
-constexpr quint32 kWindow = 2;
-constexpr quint32 kHiddenCursor = 1;
-constexpr quint32 kEmbeddedCursor = 2;
+
+constexpr std::uint32_t kMonitor = 1;
+constexpr std::uint32_t kWindow = 2;
+constexpr std::uint32_t kHiddenCursor = 1;
+constexpr std::uint32_t kEmbeddedCursor = 2;
+
+int source_types(sd_bus*, const char*, const char*, const char*, sd_bus_message* reply, void*, sd_bus_error*) {
+  return sd_bus_message_append(reply, "u", kMonitor | kWindow);
 }
 
-QDBusArgument& operator<<(QDBusArgument& argument, const IntPair& value) { argument.beginStructure(); argument << value.first << value.second; argument.endStructure(); return argument; }
-const QDBusArgument& operator>>(const QDBusArgument& argument, IntPair& value) { argument.beginStructure(); argument >> value.first >> value.second; argument.endStructure(); return argument; }
-QDBusArgument& operator<<(QDBusArgument& argument, const StreamEntry& value) { argument.beginStructure(); argument << value.nodeId << value.properties; argument.endStructure(); return argument; }
-const QDBusArgument& operator>>(const QDBusArgument& argument, StreamEntry& value) { argument.beginStructure(); argument >> value.nodeId >> value.properties; argument.endStructure(); return argument; }
-
-ScreenCastAdaptor::ScreenCastAdaptor(QObject* dbusObject, ScreenCastPortal* portal)
-    : QDBusAbstractAdaptor(dbusObject), portal_(portal) {}
-uint ScreenCastAdaptor::availableCursorModes() const { return portal_->availableCursorModes(); }
-
-void ScreenCastAdaptor::CreateSession(const QDBusObjectPath& request, const QDBusObjectPath& session,
-                                      const QString& app, const QVariantMap& options) {
-  auto* host = static_cast<ScreenshotPortal*>(parent());
-  const auto call = host->message(); host->setDelayedReply(true);
-  if (!portal_->authorized(call.service())) { host->connection().send(call.createErrorReply(QDBusError::AccessDenied, "caller is not xdg-desktop-portal")); return; }
-  portal_->createSession(call, request, session, app, options);
-}
-void ScreenCastAdaptor::SelectSources(const QDBusObjectPath& request, const QDBusObjectPath& session,
-                                      const QString& app, const QVariantMap& options) {
-  auto* host = static_cast<ScreenshotPortal*>(parent());
-  const auto call = host->message(); host->setDelayedReply(true);
-  if (!portal_->authorized(call.service())) { host->connection().send(call.createErrorReply(QDBusError::AccessDenied, "caller is not xdg-desktop-portal")); return; }
-  portal_->selectSources(call, request, session, app, options);
-}
-void ScreenCastAdaptor::Start(const QDBusObjectPath& request, const QDBusObjectPath& session,
-                              const QString& app, const QString& parentWindow, const QVariantMap& options) {
-  auto* host = static_cast<ScreenshotPortal*>(parent());
-  const auto call = host->message(); host->setDelayedReply(true);
-  if (!portal_->authorized(call.service())) { host->connection().send(call.createErrorReply(QDBusError::AccessDenied, "caller is not xdg-desktop-portal")); return; }
-  portal_->start(call, request, session, app, parentWindow, options);
+int version_five(sd_bus*, const char*, const char*, const char*, sd_bus_message* reply, void*, sd_bus_error*) {
+  return sd_bus_message_append(reply, "u", 5U);
 }
 
-ScreenCastPortal::ScreenCastPortal(CaptureClient* capture, ScreenshotPortal* host, QObject* parent)
-    : QObject(parent), capture_(capture), dbusHost_(host) {
-  qDBusRegisterMetaType<IntPair>(); qDBusRegisterMetaType<StreamEntry>(); qDBusRegisterMetaType<StreamList>();
-  new ScreenCastAdaptor(host, this);
-  connect(capture_, &CaptureClient::captured, this, [this](quint64 id, const QImage& image, quint32, quint64 sec, quint32 nsec) { captured(id, image, sec, nsec); });
-  connect(capture_, &CaptureClient::failed, this, &ScreenCastPortal::captureFailed);
-  connect(capture_, &CaptureClient::presented, this, [this](quint64, quint32) {
-    for (auto& [_, session] : sessions_) {
-      if (session->stage == SessionStage::active) {
-        session->presentationPending = true;
-        session->pipewireReady = true;
-        maybeCapture(*session);
-      }
-    }
-  });
-  connect(capture_, &CaptureClient::disconnected, this, [this] { while (!sessions_.empty()) closeSession(sessions_.begin()->first, true); });
+const sd_bus_vtable screencast_vtable[] = {
+    SD_BUS_VTABLE_START(0),
+    SD_BUS_METHOD("CreateSession", "oosa{sv}", "ua{sv}", ScreenCastPortal::create_session_method,
+                  SD_BUS_VTABLE_UNPRIVILEGED),
+    SD_BUS_METHOD("SelectSources", "oosa{sv}", "ua{sv}", ScreenCastPortal::select_sources_method,
+                  SD_BUS_VTABLE_UNPRIVILEGED),
+    SD_BUS_METHOD("Start", "oossa{sv}", "ua{sv}", ScreenCastPortal::start_method, SD_BUS_VTABLE_UNPRIVILEGED),
+    SD_BUS_PROPERTY("AvailableSourceTypes", "u", source_types, 0, SD_BUS_VTABLE_PROPERTY_CONST),
+    SD_BUS_PROPERTY("AvailableCursorModes", "u", ScreenCastPortal::cursor_modes_property, 0, 0),
+    SD_BUS_PROPERTY("version", "u", version_five, 0, SD_BUS_VTABLE_PROPERTY_CONST),
+    SD_BUS_VTABLE_END,
+};
+
+std::string last_segment(const std::string& path) {
+  const std::size_t slash = path.rfind('/');
+  return slash == std::string::npos ? path : path.substr(slash + 1);
 }
+
+}  // namespace
+
+ScreenCastPortal::ScreenCastPortal(dbus::Bus& bus, Captures& captures, Dialogs& dialogs)
+    : bus_(bus), captures_(captures), dialogs_(dialogs) {}
 
 ScreenCastPortal::~ScreenCastPortal() {
-  while (!sessions_.empty()) closeSession(sessions_.begin()->first, true);
-  while (!requests_.empty()) completeRequest(requests_.begin()->first, 2);
+  while (!sessions_.empty()) close_session(sessions_.begin()->first, true);
+  while (!requests_.empty()) complete_request(requests_.begin()->first, 2);
 }
 
-bool ScreenCastPortal::authorized(const QString& sender) const { return dbusHost_->authorizedCaller(sender); }
-quint32 ScreenCastPortal::availableCursorModes() const { return capture_->cursorModes() & 3U; }
-
-quint64 ScreenCastPortal::addRequest(const QDBusMessage& call, const QDBusObjectPath& handle, const QString& sessionPath) {
-  const QString path = handle.path();
-  if (path.isEmpty() || path == "/" || QDBusConnection::sessionBus().objectRegisteredAt(path) != nullptr) return 0;
-  auto request = std::make_unique<Request>(); request->call=call; request->path=path; request->sessionPath=sessionPath;
-  request->object = new RequestObject(this);
-  request->watcher = new QDBusServiceWatcher(call.service(), QDBusConnection::sessionBus(), QDBusServiceWatcher::WatchForUnregistration, this);
-  if (!QDBusConnection::sessionBus().registerObject(path, request->object, QDBusConnection::ExportAllSlots)) { request->object->deleteLater(); request->watcher->deleteLater(); return 0; }
-  const quint64 id=nextRequest_++;
-  connect(request->object, &RequestObject::closeRequested, this, [this,id] { const auto it=requests_.find(id); if (it!=requests_.end() && !it->second->sessionPath.isEmpty()) closeSession(it->second->sessionPath, false); completeRequest(id,1); });
-  connect(request->watcher, &QDBusServiceWatcher::serviceUnregistered, this, [this,id] { const auto it=requests_.find(id); if (it!=requests_.end() && !it->second->sessionPath.isEmpty()) closeSession(it->second->sessionPath,true); completeRequest(id,2); });
-  requests_.emplace(id,std::move(request)); return id;
+bool ScreenCastPortal::export_object() {
+  sd_bus_slot* slot = nullptr;
+  if (sd_bus_add_object_vtable(bus_.get(), &slot, dbus::object_path, "org.freedesktop.impl.portal.ScreenCast",
+                               screencast_vtable, this) < 0)
+    return false;
+  object_ = dbus::Slot(slot);
+  return true;
 }
 
-void ScreenCastPortal::completeRequest(quint64 id, quint32 response, const QVariantMap& results) {
-  const auto found=requests_.find(id); if (found==requests_.end()) return; auto request=std::move(found->second); requests_.erase(found);
-  QDBusConnection::sessionBus().unregisterObject(request->path); if(request->dialog) request->dialog->reject(); request->object->deleteLater(); request->watcher->deleteLater();
-  QDBusConnection::sessionBus().send(request->call.createReply({QVariant::fromValue(response),results}));
+std::uint32_t ScreenCastPortal::available_cursor_modes() const {
+  return captures_.client().cursor_modes() & (kHiddenCursor | kEmbeddedCursor);
 }
 
-void ScreenCastPortal::createSession(const QDBusMessage& call, const QDBusObjectPath& handle,
-                                     const QDBusObjectPath& sessionHandle, const QString& app, const QVariantMap&) {
-  const QString path=sessionHandle.path(); const quint64 request=addRequest(call,handle,path);
-  if(request==0 || path.isEmpty() || path=="/" || sessions_.contains(path) || QDBusConnection::sessionBus().objectRegisteredAt(path)!=nullptr) { if(request) completeRequest(request,2); else QDBusConnection::sessionBus().send(call.createReply({2u,QVariantMap{}})); return; }
-  auto session=std::make_unique<Session>(); session->path=path; session->owner=call.service(); session->appId=app; session->object=new ScreenCastSessionObject(this);
-  session->watcher=new QDBusServiceWatcher(call.service(),QDBusConnection::sessionBus(),QDBusServiceWatcher::WatchForUnregistration,this);
-  if(!QDBusConnection::sessionBus().registerObject(path,session->object,QDBusConnection::ExportAllSlots|QDBusConnection::ExportAllSignals|QDBusConnection::ExportAllProperties)){session->object->deleteLater();session->watcher->deleteLater();completeRequest(request,2);return;}
-  session->object->close=[this,path]{closeSession(path,false);};
-  connect(session->watcher,&QDBusServiceWatcher::serviceUnregistered,this,[this,path]{closeSession(path,true);});
-  sessions_.emplace(path,std::move(session));
-  QTimer::singleShot(0,this,[this,request,path]{completeRequest(request,0,{{"session_id",path.section('/',-1)}});});
+int ScreenCastPortal::cursor_modes_property(sd_bus*, const char*, const char*, const char*, sd_bus_message* reply,
+                                            void* data, sd_bus_error*) {
+  return sd_bus_message_append(reply, "u", static_cast<ScreenCastPortal*>(data)->available_cursor_modes());
 }
 
-void ScreenCastPortal::selectSources(const QDBusMessage& call,const QDBusObjectPath& handle,const QDBusObjectPath& sessionHandle,const QString& app,const QVariantMap& options){
-  const QString path=sessionHandle.path(); const quint64 request=addRequest(call,handle,path); if(!request){QDBusConnection::sessionBus().send(call.createReply({2u,QVariantMap{}}));return;}
-  const auto found=sessions_.find(path); const quint32 types=options.value("types",kMonitor).toUInt()&(kMonitor|kWindow); const quint32 requestedCursor=options.value("cursor_mode",kHiddenCursor).toUInt(); const quint32 persist=options.value("persist_mode",0).toUInt(); const bool valid=found!=sessions_.end()&&found->second->owner==call.service()&&found->second->appId==app&&found->second->stage==SessionStage::created&&types!=0&&persist<=2U;
-  if(!valid){completeRequest(request,2);return;} found->second->types=types; found->second->cursorMode=(availableCursorModes()&requestedCursor)!=0?requestedCursor:kHiddenCursor; found->second->persistMode=persist; found->second->stage=SessionStage::selected; QTimer::singleShot(0,this,[this,request]{completeRequest(request,0);});
+bool ScreenCastPortal::check_call(sd_bus_message* message, dbus::Call& call) {
+  call = dbus::Call(message);
+  if (bus_.authorized(call)) return true;
+  bus_.reply_error(call, SD_BUS_ERROR_ACCESS_DENIED, "caller is not xdg-desktop-portal");
+  return false;
 }
 
-void ScreenCastPortal::start(const QDBusMessage& call,const QDBusObjectPath& handle,const QDBusObjectPath& sessionHandle,const QString& app,const QString& parent,const QVariantMap&){
-  const QString path=sessionHandle.path(); const quint64 request=addRequest(call,handle,path); if(!request){QDBusConnection::sessionBus().send(call.createReply({2u,QVariantMap{}}));return;}
-  const auto found=sessions_.find(path); if(found==sessions_.end()||found->second->owner!=call.service()||found->second->appId!=app||found->second->stage!=SessionStage::selected){completeRequest(request,2);return;}
-  (void)parent;
-  found->second->stage=SessionStage::starting; found->second->startRequest=request;
-  auto* dialog = new QDialog;
-  dialog->setAttribute(Qt::WA_DeleteOnClose);
-  dialog->setWindowTitle(QStringLiteral("Share your screen"));
-  dialog->setModal(true);
-  dialog->setMinimumWidth(480);
-  auto* layout = new QVBoxLayout(dialog);
-  auto* title = new QLabel(app.isEmpty() ? QStringLiteral("An application wants to share your screen")
-                                         : QStringLiteral("%1 wants to share your screen").arg(app), dialog);
-  QFont titleFont = title->font(); titleFont.setBold(true); title->setFont(titleFont);
-  layout->addWidget(title);
-  auto* detail = new QLabel(QStringLiteral("Choose a monitor or an application window to share."), dialog);
-  detail->setWordWrap(true); layout->addWidget(detail);
-  auto* sources = new QListWidget(dialog);
-  sources->setSelectionMode(QAbstractItemView::SingleSelection);
-  sources->setAlternatingRowColors(true);
-  const auto populate = [this, sources, types=found->second->types] {
-    const quint32 previousType = sources->currentItem() == nullptr ? 0 : sources->currentItem()->data(Qt::UserRole).toUInt();
-    const quint64 previousId = sources->currentItem() == nullptr ? 0 : sources->currentItem()->data(Qt::UserRole + 1).toULongLong();
-    sources->clear();
-    int selected = -1;
-    if ((types & kMonitor) != 0) for (const auto& monitor : capture_->monitors()) {
-      const QString size = QStringLiteral("%1 x %2").arg(monitor.logicalSize.width()).arg(monitor.logicalSize.height());
-      auto* item = new QListWidgetItem(QIcon::fromTheme(QStringLiteral("video-display")), monitor.name + QStringLiteral("\n") + size, sources);
-      item->setData(Qt::UserRole, kMonitor); item->setData(Qt::UserRole + 1, QVariant::fromValue<qulonglong>(monitor.id));
-      item->setToolTip(monitor.description);
-      if (previousType == kMonitor && previousId == monitor.id) selected = sources->count() - 1;
-    }
-    if ((types & kWindow) != 0) for (const auto& window : capture_->toplevels()) {
-      const QString title = window.title.isEmpty() ? QStringLiteral("Untitled window") : window.title;
-      const QString application = window.appId.isEmpty() ? QStringLiteral("unknown application") : window.appId;
-      auto* item = new QListWidgetItem(QIcon::fromTheme(QStringLiteral("window")), title + QStringLiteral("\n") + application, sources);
-      item->setData(Qt::UserRole, kWindow); item->setData(Qt::UserRole + 1, QVariant::fromValue<qulonglong>(window.id));
-      if (previousType == kWindow && previousId == window.id) selected = sources->count() - 1;
-    }
-    if (selected >= 0) sources->setCurrentRow(selected); else if (sources->count() != 0) sources->setCurrentRow(0);
-  };
-  populate();
-  connect(capture_, &CaptureClient::toplevelsChanged, dialog, populate);
-  sources->setMinimumHeight(std::min(300, std::max(96, sources->sizeHintForRow(0) * std::min(8, sources->count()) + 8)));
-  layout->addWidget(sources);
-  auto* cursor = new QCheckBox(QStringLiteral("Include mouse cursor"), dialog);
-  cursor->setChecked(found->second->cursorMode == kEmbeddedCursor);
-  cursor->setEnabled((availableCursorModes() & kEmbeddedCursor) != 0);
-  layout->addWidget(cursor);
-  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel | QDialogButtonBox::Ok, dialog);
-  buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("Share"));
-  buttons->button(QDialogButtonBox::Ok)->setDefault(true);
-  buttons->button(QDialogButtonBox::Ok)->setEnabled(sources->currentItem() != nullptr);
-  layout->addWidget(buttons);
-  connect(sources, &QListWidget::currentItemChanged, buttons->button(QDialogButtonBox::Ok),
-          [share=buttons->button(QDialogButtonBox::Ok)](QListWidgetItem* current) {
-            share->setEnabled(current != nullptr);
-          });
-  connect(sources, &QListWidget::itemDoubleClicked, dialog, [dialog](QListWidgetItem*) {
-    dialog->accept();
+int ScreenCastPortal::create_session_method(sd_bus_message* message, void* data, sd_bus_error*) {
+  auto* self = static_cast<ScreenCastPortal*>(data);
+  dbus::Call call;
+  if (!self->check_call(message, call)) return 1;
+  const char *handle = nullptr, *session = nullptr, *app = nullptr;
+  if (const int r = sd_bus_message_read(message, "oos", &handle, &session, &app); r < 0) return r;
+  self->create_session(std::move(call), handle, session, app == nullptr ? "" : app);
+  return 1;
+}
+
+int ScreenCastPortal::select_sources_method(sd_bus_message* message, void* data, sd_bus_error*) {
+  auto* self = static_cast<ScreenCastPortal*>(data);
+  dbus::Call call;
+  if (!self->check_call(message, call)) return 1;
+  const char *handle = nullptr, *session = nullptr, *app = nullptr;
+  if (const int r = sd_bus_message_read(message, "oos", &handle, &session, &app); r < 0) return r;
+  std::uint32_t types = kMonitor, cursor = kHiddenCursor, persist = 0;
+  const int r = dbus::read_options(message, [&](std::string_view key, std::string_view contents) {
+    if (key == "types") return dbus::read_uint32(message, contents, types) ? 1 : 0;
+    if (key == "cursor_mode") return dbus::read_uint32(message, contents, cursor) ? 1 : 0;
+    if (key == "persist_mode") return dbus::read_uint32(message, contents, persist) ? 1 : 0;
+    return 0;
   });
-  connect(buttons, &QDialogButtonBox::accepted, dialog, &QDialog::accept);
-  connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
-  requests_.at(request)->dialog = dialog;
-  connect(dialog, &QDialog::accepted, this, [this,path,sources,cursor] {
-    const auto session = sessions_.find(path);
-    if (session == sessions_.end() || sources->currentItem() == nullptr) { closeSession(path,false); return; }
-    session->second->types = sources->currentItem()->data(Qt::UserRole).toUInt();
-    const quint64 sourceId = sources->currentItem()->data(Qt::UserRole + 1).toULongLong();
-    session->second->cursorMode = cursor->isChecked() ? kEmbeddedCursor : kHiddenCursor;
-    if (session->second->types == kMonitor) session->second->outputId = sourceId;
-    else {
-      session->second->toplevelId = sourceId;
-      const auto windows = capture_->toplevels();
-      const auto selected = std::find_if(windows.begin(), windows.end(), [sourceId](const auto& window) { return window.id == sourceId; });
-      if (selected == windows.end()) { closeSession(path,false); return; }
-      session->second->sourceGeometry = selected->geometry;
-    }
-    // The picker is in the captured scene; wait for it to unmap and finish closing.
-    QTimer::singleShot(350, this, [this, path] {
-      const auto current = sessions_.find(path);
-      if (current == sessions_.end() || current->second->stage != SessionStage::starting) return;
-      if (!requestFrame(*current->second)) closeSession(path,true);
+  if (r < 0) return r;
+  self->select_sources(std::move(call), handle, session, app == nullptr ? "" : app, types, cursor, persist);
+  return 1;
+}
+
+int ScreenCastPortal::start_method(sd_bus_message* message, void* data, sd_bus_error*) {
+  auto* self = static_cast<ScreenCastPortal*>(data);
+  dbus::Call call;
+  if (!self->check_call(message, call)) return 1;
+  const char *handle = nullptr, *session = nullptr, *app = nullptr, *parent = nullptr;
+  if (const int r = sd_bus_message_read(message, "ooss", &handle, &session, &app, &parent); r < 0) return r;
+  self->start(std::move(call), handle, session, app == nullptr ? "" : app);
+  return 1;
+}
+
+std::uint64_t ScreenCastPortal::add_request(const dbus::Call& call, const std::string& handle,
+                                            const std::string& session_path) {
+  if (!dbus::valid_handle(handle)) return 0;
+  const std::uint64_t id = next_request_++;
+  auto request = std::make_unique<Request>();
+  request->call = call;
+  request->session_path = session_path;
+  request->object = std::make_unique<dbus::Request>(
+      bus_, handle, call.sender(),
+      [this, id] {
+        const auto it = requests_.find(id);
+        if (it != requests_.end() && !it->second->session_path.empty()) close_session(it->second->session_path, false);
+        complete_request(id, 1);
+      },
+      [this, id] {
+        const auto it = requests_.find(id);
+        if (it != requests_.end() && !it->second->session_path.empty()) close_session(it->second->session_path, true);
+        complete_request(id, 2);
+      });
+  if (!request->object->valid()) return 0;
+  requests_.emplace(id, std::move(request));
+  return id;
+}
+
+void ScreenCastPortal::complete_request(std::uint64_t id, std::uint32_t response, const dbus::Results& results) {
+  const auto found = requests_.find(id);
+  if (found == requests_.end()) return;
+  std::unique_ptr<Request> request = std::move(found->second);
+  requests_.erase(found);
+  bus_.reply(request->call, response, results);
+  bus_.loop().post([object = std::shared_ptr<dbus::Request>(std::move(request->object))] {});
+}
+
+void ScreenCastPortal::create_session(dbus::Call call, const std::string& handle, const std::string& path,
+                                      std::string app_id) {
+  const std::uint64_t request = add_request(call, handle, path);
+  if (request == 0) return bus_.reply(call, 2);
+  if (!dbus::valid_handle(path) || sessions_.contains(path)) return complete_request(request, 2);
+  auto session = std::make_unique<Session>();
+  session->path = path;
+  session->owner = call.sender();
+  session->app_id = std::move(app_id);
+  session->object = std::make_unique<dbus::Session>(bus_, path, session->owner,
+                                                    [this, path] { close_session(path, false); },
+                                                    [this, path] { close_session(path, true); });
+  if (!session->object->valid()) return complete_request(request, 2);
+  sessions_.emplace(path, std::move(session));
+  bus_.loop().post([this, request, path] {
+    complete_request(request, 0, {{"session_id", dbus::string_value(last_segment(path))}});
+  });
+}
+
+void ScreenCastPortal::select_sources(dbus::Call call, const std::string& handle, const std::string& path,
+                                      const std::string& app_id, std::uint32_t types, std::uint32_t cursor,
+                                      std::uint32_t persist) {
+  const std::uint64_t request = add_request(call, handle, path);
+  if (request == 0) return bus_.reply(call, 2);
+  const auto found = sessions_.find(path);
+  types &= kMonitor | kWindow;
+  const bool valid = found != sessions_.end() && found->second->owner == call.sender() &&
+                     found->second->app_id == app_id && found->second->stage == Stage::created && types != 0 &&
+                     persist <= 2U;
+  if (!valid) return complete_request(request, 2);
+  Session& session = *found->second;
+  session.types = types;
+  session.cursor_mode = (available_cursor_modes() & cursor) != 0 ? cursor : kHiddenCursor;
+  session.persist_mode = persist;
+  session.stage = Stage::selected;
+  bus_.loop().post([this, request] { complete_request(request, 0); });
+}
+
+void ScreenCastPortal::start(dbus::Call call, const std::string& handle, const std::string& path,
+                             const std::string& app_id) {
+  const std::uint64_t request = add_request(call, handle, path);
+  if (request == 0) return bus_.reply(call, 2);
+  const auto found = sessions_.find(path);
+  if (found == sessions_.end() || found->second->owner != call.sender() || found->second->app_id != app_id ||
+      found->second->stage != Stage::selected)
+    return complete_request(request, 2);
+  found->second->stage = Stage::starting;
+  found->second->start_request = request;
+  show_picker(path);
+}
+
+void ScreenCastPortal::show_picker(const std::string& path) {
+  Session& session = *sessions_.at(path);
+  session.dialog = dialogs_.show([this, path](vw::Ui& ui) {
+    const auto found = sessions_.find(path);
+    if (found == sessions_.end() || found->second->stage != Stage::starting) return;
+    Session& current = *found->second;
+
+    struct Source {
+      std::uint32_t type;
+      std::uint64_t id;
+      std::string title, detail, icon;
+    };
+    std::vector<Source> sources;
+    if ((current.types & kMonitor) != 0)
+      for (const MonitorSource& monitor : captures_.client().monitors())
+        sources.push_back({kMonitor, monitor.id, monitor.name,
+                           std::to_string(monitor.width) + " × " + std::to_string(monitor.height) +
+                               (monitor.description.empty() ? "" : "  ·  " + monitor.description),
+                           "video-display"});
+    if ((current.types & kWindow) != 0)
+      for (const ToplevelSource& window : captures_.client().toplevels())
+        sources.push_back({kWindow, window.id, window.title.empty() ? "Untitled window" : window.title,
+                           window.app_id.empty() ? "Unknown application" : window.app_id,
+                           window.app_id.empty() ? "application-x-executable" : window.app_id});
+    const bool chosen_exists = std::ranges::any_of(sources, [&](const Source& source) {
+      return source.type == current.source_type && source.id == current.source_id;
     });
+    if (!chosen_exists && !sources.empty()) {
+      current.source_type = sources.front().type;
+      current.source_id = sources.front().id;
+    }
+
+    constexpr float row_width = 452.0F;
+    std::vector<vw::Widget> rows;
+    for (const Source& source : sources) {
+      const bool selected = source.type == current.source_type && source.id == current.source_id;
+      const vw::Widget background = ui.rectangle({
+          .width = row_width, .height = 52.0F, .radius = 8.0F,
+          .color = selected ? zwui::theme::selection : zwui::theme::panel,
+          .border_width = selected ? 1.0F : 0.0F, .border_color = zwui::theme::accent,
+          .input = {.on_click = [this, path, type = source.type, id = source.id](const vw::ClickEvent& event) {
+                      const auto it = sessions_.find(path);
+                      if (!event.left() || it == sessions_.end()) return;
+                      it->second->source_type = type;
+                      it->second->source_id = id;
+                    },
+                    .hover = vw::Hover{.color = selected ? zwui::theme::selection : zwui::theme::raised}}});
+      const vw::Widget glyph = zwui::icon(ui, source.icon, 28.0F);
+      const vw::Widget title = zwui::label(ui, {.text = source.title, .weight = vw::weight::medium,
+                                                .max_width = row_width - 70.0F});
+      const vw::Widget detail = zwui::label(ui, {.text = source.detail, .size = 12.0F, .color = zwui::theme::muted,
+                                                 .max_width = row_width - 70.0F});
+      const vw::Widget text = ui.column({title, detail}, {.gap = 2.0F, .align = vw::Align::start});
+      const vw::Widget inner = ui.row({glyph, text}, {.gap = 12.0F});
+      ui.move(inner, 12.0F, std::round((52.0F - inner.height) / 2.0F));
+      rows.push_back(vw::Widget{.begin = background.begin, .end = inner.end, .width = row_width, .height = 52.0F});
+    }
+    std::vector<vw::Widget> content;
+    if (rows.empty()) {
+      content.push_back(zwui::label(ui, {.text = "Nothing to share.", .color = zwui::theme::muted}));
+    } else {
+      const float height = std::min(330.0F, static_cast<float>(rows.size()) * 58.0F);
+      content.push_back(ui.scrollbox(rows, {.id = "screencast-" + path, .width = row_width, .height = height,
+                                            .gap = 6.0F}));
+    }
+    const bool embedded = (available_cursor_modes() & kEmbeddedCursor) != 0;
+    content.push_back(zwui::checkbox(ui, {.text = "Include mouse cursor",
+                                          .checked = current.cursor_mode == kEmbeddedCursor, .enabled = embedded,
+                                          .on_toggle = [this, path](bool on) {
+                                            const auto it = sessions_.find(path);
+                                            if (it != sessions_.end())
+                                              it->second->cursor_mode = on ? kEmbeddedCursor : kHiddenCursor;
+                                          }}));
+    std::vector<vw::Widget> buttons{
+        zwui::button(ui, {.text = "Cancel", .on_click = [this, path] { close_session(path, false); }}),
+        zwui::button(ui, {.text = "Share", .primary = true, .enabled = !sources.empty(),
+                          .on_click = [this, path] { picked(path); }})};
+    const std::string who = current.app_id.empty() ? "An application" : current.app_id;
+    zwui::dialog(ui, {.width = 500.0F, .title = who + " wants to share your screen",
+                      .body = "Choose a monitor or a window to share."},
+                 std::move(content), std::move(buttons));
+    ui.keyboard([this, path](const vw::KeyEvent& key) {
+      if (key.name == "Escape") { close_session(path, false); return true; }
+      if (key.name == "Return") { picked(path); return true; }
+      return false;
+    });
+    ui.toplevel({.refresh_interval = 2.0, .title = "Share your screen", .app_id = "xdg-desktop-portal-zwwm",
+                 .on_close = [this, path] { close_session(path, false); }});
   });
-  connect(dialog, &QDialog::rejected, this, [this,path] { closeSession(path,false); });
-  dialog->show();
 }
 
-bool ScreenCastPortal::requestFrame(Session& session){session.captureId=nextCapture_++;return session.types==kWindow?capture_->requestToplevel(session.captureId,session.toplevelId,session.cursorMode==kEmbeddedCursor):capture_->requestOutput(session.captureId,session.outputId,session.cursorMode==kEmbeddedCursor);}
+void ScreenCastPortal::picked(const std::string& path) {
+  const auto found = sessions_.find(path);
+  if (found == sessions_.end() || found->second->stage != Stage::starting || found->second->source_type == 0) return;
+  Session& session = *found->second;
+  if (session.dialog != 0) dialogs_.close(session.dialog);
+  session.dialog = 0;
+  if (session.source_type == kWindow) {
+    const auto windows = captures_.client().toplevels();
+    const auto window = std::ranges::find(windows, session.source_id, &ToplevelSource::id);
+    if (window == windows.end()) return close_session(path, false);
+    session.window = *window;
+  }
+  // The picker is in the captured scene; let it unmap first.
+  bus_.loop().after(std::chrono::milliseconds(350), [this, path] {
+    const auto current = sessions_.find(path);
+    if (current == sessions_.end() || current->second->stage != Stage::starting) return;
+    if (!request_frame(*current->second)) close_session(path, true);
+  });
+}
 
-void ScreenCastPortal::maybeCapture(Session& session){if(session.stage!=SessionStage::active||!session.pipewireReady||!session.presentationPending||session.captureId!=0)return;session.presentationPending=false;if(!requestFrame(session))closeSession(session.path,true);}
+bool ScreenCastPortal::request_frame(Session& session) {
+  const std::string path = session.path;
+  const auto done = [this, path](std::optional<CaptureFrame> frame) { captured(path, std::move(frame)); };
+  const bool cursor = session.cursor_mode == kEmbeddedCursor;
+  session.capture = session.source_type == kWindow ? captures_.toplevel(session.source_id, cursor, done)
+                                                   : captures_.output(session.source_id, cursor, done);
+  return session.capture != 0;
+}
 
-void ScreenCastPortal::captured(quint64 id,const QImage& image,quint64 seconds,quint32 nanoseconds){for(auto& [path,ptr]:sessions_){auto& s=*ptr;if(s.captureId!=id)continue;s.captureId=0;if(s.stage==SessionStage::starting){beginPipeWire(s,image,seconds,nanoseconds);return;}if(s.stage==SessionStage::active){if(image.size()!=s.frameSize){closeSession(path,true);return;}s.stream->submit(image,seconds,nanoseconds);s.pipewireReady=false;maybeCapture(s);return;}}}
-void ScreenCastPortal::captureFailed(quint64 id){for(auto& [path,s]:sessions_)if(s->captureId==id){s->captureId=0;closeSession(path,true);return;}}
+void ScreenCastPortal::maybe_capture(Session& session) {
+  if (session.stage != Stage::active || !session.pipewire_ready || !session.presentation_pending ||
+      session.capture != 0)
+    return;
+  session.presentation_pending = false;
+  if (!request_frame(session)) close_session(session.path, true);
+}
 
-void ScreenCastPortal::beginPipeWire(Session& session,const QImage& image,quint64 seconds,quint32 nanoseconds){session.firstFrame=image;session.frameSize=image.size();session.firstSeconds=seconds;session.firstNanoseconds=nanoseconds;session.stream=std::make_unique<PipeWireStream>(image.size());const QString path=session.path;connect(session.stream.get(),&PipeWireStream::ready,this,[this,path]{streamReady(path);});connect(session.stream.get(),&PipeWireStream::failed,this,[this,path]{closeSession(path,true);});connect(session.stream.get(),&PipeWireStream::frameNeeded,this,[this,path]{const auto it=sessions_.find(path);if(it==sessions_.end())return;auto& s=*it->second;s.pipewireReady=true;s.presentationPending=true;if(!s.firstFrame.isNull()){if(s.stream->submit(s.firstFrame,s.firstSeconds,s.firstNanoseconds))s.firstFrame={};s.pipewireReady=false;s.presentationPending=false;}maybeCapture(s);});if(!session.stream->start()){closeSession(path,true);return;}QTimer::singleShot(5000,this,[this,path]{const auto it=sessions_.find(path);if(it!=sessions_.end()&&it->second->stage==SessionStage::starting)closeSession(path,true);});}
+void ScreenCastPortal::presented() {
+  for (auto& [path, session] : sessions_) {
+    if (session->stage != Stage::active) continue;
+    session->presentation_pending = true;
+    session->pipewire_ready = true;
+    maybe_capture(*session);
+  }
+}
 
-void ScreenCastPortal::streamReady(const QString& path){const auto found=sessions_.find(path);if(found==sessions_.end())return;auto& s=*found->second;if(s.stage!=SessionStage::starting||s.stream->nodeId()==UINT32_MAX)return;QVariantMap properties;properties["source_type"]=s.types;const QSize logical=s.types==kWindow?s.frameSize:capture_->outputLogicalSize(s.outputId);const QPoint position=s.types==kWindow?s.sourceGeometry.topLeft():capture_->outputPosition(s.outputId);properties["size"]=QVariant::fromValue(IntPair{logical.width(),logical.height()});properties["position"]=QVariant::fromValue(IntPair{position.x(),position.y()});StreamList streams{{s.stream->nodeId(),properties}};const quint64 request=s.startRequest;s.stage=SessionStage::active;QVariantMap results{{"streams",QVariant::fromValue(streams)}};if(s.persistMode!=0)results["persist_mode"]=0U;completeRequest(request,0,results);}
+void ScreenCastPortal::disconnected() {
+  while (!sessions_.empty()) close_session(sessions_.begin()->first, true);
+}
 
-void ScreenCastPortal::closeSession(const QString& path,bool notify){auto found=sessions_.find(path);if(found==sessions_.end())return;auto session=std::move(found->second);sessions_.erase(found);if(session->captureId)capture_->cancel(session->captureId);std::vector<quint64> pending;for(const auto& [id,r]:requests_)if(r->sessionPath==path)pending.push_back(id);for(quint64 id:pending)completeRequest(id,notify?2:1);if(notify)emit session->object->Closed();QDBusConnection::sessionBus().unregisterObject(path);session->object->deleteLater();session->watcher->deleteLater();}
+void ScreenCastPortal::captured(const std::string& path, std::optional<CaptureFrame> frame) {
+  const auto found = sessions_.find(path);
+  if (found == sessions_.end()) return;
+  Session& session = *found->second;
+  session.capture = 0;
+  if (!frame) return close_session(path, true);
+  if (session.stage == Stage::starting) return begin_pipewire(session, std::move(*frame));
+  if (session.stage != Stage::active) return;
+  if (frame->width != session.width || frame->height != session.height) return close_session(path, true);
+  session.stream->submit(frame->xrgb, frame->seconds, frame->nanoseconds);
+  session.pipewire_ready = false;
+  maybe_capture(session);
+}
+
+void ScreenCastPortal::begin_pipewire(Session& session, CaptureFrame frame) {
+  const std::string path = session.path;
+  session.width = frame.width;
+  session.height = frame.height;
+  session.first_frame = std::move(frame);
+  Loop& loop = bus_.loop();
+  session.stream = std::make_unique<PipeWireStream>(session.width, session.height,
+                                                    [&loop](std::function<void()> task) { loop.post(std::move(task)); });
+  session.stream->on_ready = [this, path] { stream_ready(path); };
+  session.stream->on_failed = [this, path] { close_session(path, true); };
+  session.stream->on_frame_needed = [this, path] {
+    const auto it = sessions_.find(path);
+    if (it == sessions_.end()) return;
+    Session& current = *it->second;
+    current.pipewire_ready = true;
+    current.presentation_pending = true;
+    if (!current.first_frame.xrgb.empty()) {
+      if (current.stream->submit(current.first_frame.xrgb, current.first_frame.seconds,
+                                 current.first_frame.nanoseconds))
+        current.first_frame = {};
+      current.pipewire_ready = false;
+      current.presentation_pending = false;
+    }
+    maybe_capture(current);
+  };
+  if (!session.stream->start()) return close_session(path, true);
+  session.timeout = loop.after(std::chrono::seconds(5), [this, path] {
+    const auto it = sessions_.find(path);
+    if (it != sessions_.end() && it->second->stage == Stage::starting) close_session(path, true);
+  });
+}
+
+void ScreenCastPortal::stream_ready(const std::string& path) {
+  const auto found = sessions_.find(path);
+  if (found == sessions_.end()) return;
+  Session& session = *found->second;
+  if (session.stage != Stage::starting || session.stream->node_id() == UINT32_MAX) return;
+  int width = static_cast<int>(session.width), height = static_cast<int>(session.height), x = 0, y = 0;
+  if (session.source_type == kWindow) {
+    x = session.window.x;
+    y = session.window.y;
+  } else if (const MonitorSource* monitor = captures_.client().monitor(session.source_id); monitor != nullptr) {
+    width = monitor->width;
+    height = monitor->height;
+    x = monitor->x;
+    y = monitor->y;
+  }
+  const std::uint32_t node = session.stream->node_id();
+  const std::uint32_t type = session.source_type;
+  dbus::Results results{{"streams", [=](sd_bus_message* m) {
+    int r = sd_bus_message_open_container(m, 'v', "a(ua{sv})");
+    if (r >= 0) r = sd_bus_message_open_container(m, 'a', "(ua{sv})");
+    if (r >= 0) r = sd_bus_message_open_container(m, 'r', "ua{sv}");
+    if (r >= 0) r = sd_bus_message_append(m, "u", node);
+    if (r >= 0) r = sd_bus_message_append(m, "a{sv}", 3, "source_type", "u", type, "size", "(ii)", width, height,
+                                          "position", "(ii)", x, y);
+    if (r >= 0) r = sd_bus_message_close_container(m);
+    if (r >= 0) r = sd_bus_message_close_container(m);
+    if (r >= 0) r = sd_bus_message_close_container(m);
+    return r;
+  }}};
+  if (session.persist_mode != 0) results.emplace_back("persist_mode", dbus::uint32_value(0));
+  session.stage = Stage::active;
+  if (session.timeout != 0) bus_.loop().cancel(session.timeout);
+  session.timeout = 0;
+  complete_request(session.start_request, 0, results);
+}
+
+void ScreenCastPortal::close_session(const std::string& path, bool notify) {
+  auto found = sessions_.find(path);
+  if (found == sessions_.end()) return;
+  std::unique_ptr<Session> session = std::move(found->second);
+  sessions_.erase(found);
+  if (session->capture != 0) captures_.cancel(session->capture);
+  if (session->dialog != 0) dialogs_.close(session->dialog);
+  if (session->timeout != 0) bus_.loop().cancel(session->timeout);
+  std::vector<std::uint64_t> pending;
+  for (const auto& [id, request] : requests_)
+    if (request->session_path == path) pending.push_back(id);
+  for (const std::uint64_t id : pending) complete_request(id, notify ? 2 : 1);
+  if (notify) session->object->emit_closed();
+  session->stream.reset();
+  bus_.loop().post([object = std::shared_ptr<dbus::Session>(std::move(session->object))] {});
+}

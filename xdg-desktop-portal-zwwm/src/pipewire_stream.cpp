@@ -1,3 +1,7 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+
 #include "pipewire_stream.hpp"
 
 #include <drm_fourcc.h>
@@ -11,18 +15,17 @@
 #include <xf86drm.h>
 #include <zwayland/wire/message.hpp>
 
-#include <QMetaObject>
-
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <functional>
+#include <memory>
+#include <string>
 #include <cstring>
 #include <fcntl.h>
-#include <linux/memfd.h>
 #include <limits>
 #include <mutex>
 #include <sys/mman.h>
-#include <sys/syscall.h>
 #include <unistd.h>
 #include <span>
 #include <unordered_map>
@@ -137,18 +140,28 @@ struct PipeWireStream::Impl {
     }
   };
   PipeWireStream* q = nullptr;
-  QSize size;
+  std::uint32_t width = 0;
+  std::uint32_t height = 0;
+  std::function<void(std::function<void()>)> post;
   pw_thread_loop* loop = nullptr;
   pw_context* context = nullptr;
   pw_core* core = nullptr;
   pw_stream* stream = nullptr;
   std::vector<std::pair<zwayland::wire::FileDescriptor, gbm_device*>> gbmDevices;
   spa_hook listener{};
-  std::atomic<quint32> node{PW_ID_ANY};
-  std::atomic<quint64> sequence{0};
+  std::atomic<std::uint32_t> node{PW_ID_ANY};
+  std::atomic<std::uint64_t> sequence{0};
   std::atomic<bool> dmaBufFormat{false};
-  QString error;
+  std::string error;
   std::unordered_map<pw_buffer*, Allocation> allocations;
+
+  // Callbacks run on the portal loop, never on PipeWire's thread.
+  void emit(std::function<void()> PipeWireStream::* member) {
+    if (post) post([stream = q, member, alive = std::weak_ptr<bool>(q->alive_)] {
+      if (alive.expired()) return;
+      if (const auto& callback = stream->*member) callback();
+    });
+  }
 
   bool initializeDmaBuf() {
     std::array<drmDevicePtr, 64> devices{};
@@ -173,7 +186,7 @@ struct PipeWireStream::Impl {
     for (const auto& [_, gbm] : gbmDevices) {
       constexpr std::uint64_t modifier = DRM_FORMAT_MOD_LINEAR;
       gbm_bo* bo = gbm_bo_create_with_modifiers2(
-          gbm, static_cast<std::uint32_t>(size.width()), static_cast<std::uint32_t>(size.height()),
+          gbm, width, height,
           GBM_FORMAT_XRGB8888, &modifier, 1, GBM_BO_USE_RENDERING);
       if (bo == nullptr) continue;
       if (gbm_bo_get_modifier(bo) != modifier) {
@@ -184,17 +197,16 @@ struct PipeWireStream::Impl {
       allocation.fd = zwayland::wire::FileDescriptor(gbm_bo_get_fd(bo));
       allocation.bo = bo;
       const std::uint32_t stride = gbm_bo_get_stride(bo);
-      const std::size_t bytes = static_cast<std::size_t>(stride) * size.height();
-      if (allocation.fd.get() < 0 || stride < static_cast<std::uint32_t>(size.width() * 4) ||
+      const std::size_t bytes = static_cast<std::size_t>(stride) * height;
+      if (allocation.fd.get() < 0 || stride < width * 4U ||
           bytes > std::numeric_limits<std::uint32_t>::max()) {
         continue;
       }
       std::uint32_t mapStride = 0;
       void* mapData = nullptr;
-      void* mapping = gbm_bo_map(bo, 0, 0, static_cast<std::uint32_t>(size.width()),
-                                 static_cast<std::uint32_t>(size.height()), GBM_BO_TRANSFER_WRITE,
+      void* mapping = gbm_bo_map(bo, 0, 0, width, height, GBM_BO_TRANSFER_WRITE,
                                  &mapStride, &mapData);
-      if (mapping == nullptr || mapping == MAP_FAILED || mapStride < size.width() * 4U) {
+      if (mapping == nullptr || mapping == MAP_FAILED || mapStride < width * 4U) {
         if (mapping != nullptr && mapping != MAP_FAILED) gbm_bo_unmap(bo, mapData);
         continue;
       }
@@ -221,16 +233,16 @@ struct PipeWireStream::Impl {
   }
 
   bool allocateMemFd(pw_buffer* wrapper, spa_data& plane) {
-    const std::size_t bytes = static_cast<std::size_t>(size.width()) * size.height() * 4U;
+    const std::size_t bytes = static_cast<std::size_t>(width) * height * 4U;
     Allocation allocation;
     allocation.fd = zwayland::wire::FileDescriptor(
-        static_cast<int>(syscall(SYS_memfd_create, "zwwm-pipewire-frame", MFD_CLOEXEC)));
+        memfd_create("zwwm-pipewire-frame", MFD_CLOEXEC));
     if (allocation.fd.get() < 0 || ftruncate(allocation.fd.get(), static_cast<off_t>(bytes)) != 0)
       return false;
     allocation.mapping = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, allocation.fd.get(), 0);
     if (allocation.mapping == MAP_FAILED) { allocation.mapping = nullptr; return false; }
     allocation.size = bytes;
-    allocation.stride = static_cast<std::uint32_t>(size.width() * 4);
+    allocation.stride = width * 4U;
     const auto [stored, inserted] = allocations.try_emplace(wrapper, std::move(allocation));
     if (!inserted) return false;
     plane.type = SPA_DATA_MemFd;
@@ -239,7 +251,7 @@ struct PipeWireStream::Impl {
     plane.mapoffset = 0;
     plane.maxsize = static_cast<std::uint32_t>(bytes);
     plane.data = stored->second.mapping;
-    const std::uint32_t stride = static_cast<std::uint32_t>(size.width() * 4);
+    const std::uint32_t stride = width * 4U;
     if (plane.chunk != nullptr) {
       plane.chunk->offset = 0;
       plane.chunk->size = 0;
@@ -252,15 +264,13 @@ struct PipeWireStream::Impl {
   static void stateChanged(void* data, pw_stream_state, pw_stream_state state, const char* message) {
     auto* self = static_cast<Impl*>(data);
     if (state == PW_STREAM_STATE_PAUSED || state == PW_STREAM_STATE_STREAMING) {
-      const quint32 id = pw_stream_get_node_id(self->stream);
+      const std::uint32_t id = pw_stream_get_node_id(self->stream);
       const bool first = id != PW_ID_ANY && self->node.exchange(id) == PW_ID_ANY;
-      if (first)
-        QMetaObject::invokeMethod(self->q, "ready", Qt::QueuedConnection);
-      if (first || state == PW_STREAM_STATE_STREAMING)
-        QMetaObject::invokeMethod(self->q, "frameNeeded", Qt::QueuedConnection);
+      if (first) self->emit(&PipeWireStream::on_ready);
+      if (first || state == PW_STREAM_STATE_STREAMING) self->emit(&PipeWireStream::on_frame_needed);
     } else if (state == PW_STREAM_STATE_ERROR || state == PW_STREAM_STATE_UNCONNECTED) {
-      if (message != nullptr) self->error = QString::fromUtf8(message);
-      QMetaObject::invokeMethod(self->q, "failed", Qt::QueuedConnection);
+      if (message != nullptr) self->error = message;
+      self->emit(&PipeWireStream::on_failed);
     }
   }
   static void paramChanged(void* data, std::uint32_t id, const spa_pod* param) {
@@ -271,8 +281,8 @@ struct PipeWireStream::Impl {
     std::uint8_t storage[512];
     spa_pod_builder builder{};
     spa_pod_builder_init(&builder, storage, sizeof(storage));
-    const int stride = self->size.width() * 4;
-    const int bytes = stride * self->size.height();
+    const int stride = static_cast<int>(self->width * 4U);
+    const int bytes = stride * static_cast<int>(self->height);
     const spa_pod* params[2];
     params[0] = buildBufferParams(builder, bytes, stride, dmaBuf);
     params[1] = buildMetaParams(builder);
@@ -280,7 +290,7 @@ struct PipeWireStream::Impl {
   }
   static void process(void* data) {
     auto* self = static_cast<Impl*>(data);
-    QMetaObject::invokeMethod(self->q, "frameNeeded", Qt::QueuedConnection);
+    self->emit(&PipeWireStream::on_frame_needed);
   }
   static void addBuffer(void* data, pw_buffer* wrapper) {
     auto* self = static_cast<Impl*>(data);
@@ -288,11 +298,10 @@ struct PipeWireStream::Impl {
     spa_data& plane = wrapper->buffer->datas[0];
     if (self->dmaBufFormat.load()) {
       if (self->gbmDevices.empty() || !self->allocateDmaBuf(wrapper, plane))
-        QMetaObject::invokeMethod(self->q, "failed", Qt::QueuedConnection);
+        self->emit(&PipeWireStream::on_failed);
       return;
     }
-    if (!self->allocateMemFd(wrapper, plane))
-      QMetaObject::invokeMethod(self->q, "failed", Qt::QueuedConnection);
+    if (!self->allocateMemFd(wrapper, plane)) self->emit(&PipeWireStream::on_failed);
   }
   static void removeBuffer(void* data, pw_buffer* wrapper) {
     auto* self = static_cast<Impl*>(data);
@@ -306,10 +315,13 @@ struct PipeWireStream::Impl {
   }
 };
 
-PipeWireStream::PipeWireStream(QSize size, QObject* parent)
-    : QObject(parent), impl_(std::make_unique<Impl>()) {
+PipeWireStream::PipeWireStream(std::uint32_t width, std::uint32_t height,
+                               std::function<void(std::function<void()>)> post)
+    : impl_(std::make_unique<Impl>()) {
   impl_->q = this;
-  impl_->size = size;
+  impl_->width = width;
+  impl_->height = height;
+  impl_->post = std::move(post);
 }
 
 PipeWireStream::~PipeWireStream() {
@@ -323,7 +335,7 @@ PipeWireStream::~PipeWireStream() {
 }
 
 bool PipeWireStream::start() {
-  if (!impl_->size.isValid() || impl_->size.width() > INT32_MAX / 4) return false;
+  if (impl_->width == 0 || impl_->height == 0 || impl_->width > INT32_MAX / 4) return false;
   static std::once_flag initialized;
   std::call_once(initialized, [] { pw_init(nullptr, nullptr); });
   (void)impl_->initializeDmaBuf();
@@ -331,7 +343,7 @@ bool PipeWireStream::start() {
   impl_->context = impl_->loop == nullptr ? nullptr : pw_context_new(pw_thread_loop_get_loop(impl_->loop), nullptr, 0);
   impl_->core = impl_->context == nullptr ? nullptr : pw_context_connect(impl_->context, nullptr, 0);
   if (impl_->core == nullptr) {
-    impl_->error = QStringLiteral("could not connect to the PipeWire daemon");
+    impl_->error = "could not connect to the PipeWire daemon";
     return false;
   }
   pw_properties* properties = pw_properties_new(
@@ -354,8 +366,7 @@ bool PipeWireStream::start() {
   std::uint8_t storage[1024];
   spa_pod_builder builder{};
   spa_pod_builder_init(&builder, storage, sizeof(storage));
-  const spa_rectangle frameSize{static_cast<std::uint32_t>(impl_->size.width()),
-                                static_cast<std::uint32_t>(impl_->size.height())};
+  const spa_rectangle frameSize{impl_->width, impl_->height};
   const spa_pod* params[2];
   std::uint32_t paramCount = 0;
   if (!impl_->gbmDevices.empty()) params[paramCount++] = buildFormatParams(builder, frameSize, true);
@@ -367,15 +378,15 @@ bool PipeWireStream::start() {
        static_cast<pw_stream_flags>(PW_STREAM_FLAG_DRIVER | PW_STREAM_FLAG_ALLOC_BUFFERS), params, paramCount);
   pw_thread_loop_unlock(impl_->loop);
   if (result < 0) {
-    impl_->error = QString::fromUtf8(spa_strerror(result));
+    impl_->error = spa_strerror(result);
     return false;
   }
   return true;
 }
 
-bool PipeWireStream::submit(const QImage& source, quint64 seconds, quint32 nanoseconds) {
-  if (impl_->stream == nullptr || impl_->loop == nullptr || source.size() != impl_->size) return false;
-  const QImage image = source.convertToFormat(QImage::Format_RGB32);
+bool PipeWireStream::submit(const std::vector<std::uint32_t>& xrgb, std::uint64_t seconds, std::uint32_t nanoseconds) {
+  if (impl_->stream == nullptr || impl_->loop == nullptr ||
+      xrgb.size() != static_cast<std::size_t>(impl_->width) * impl_->height) return false;
   pw_thread_loop_lock(impl_->loop);
   pw_buffer* wrapper = pw_stream_dequeue_buffer(impl_->stream);
   if (wrapper == nullptr || wrapper->buffer == nullptr || wrapper->buffer->n_datas == 0) {
@@ -391,14 +402,12 @@ bool PipeWireStream::submit(const QImage& source, quint64 seconds, quint32 nanos
     return false;
   }
   const std::uint32_t stride = allocation->second.stride;
-  const std::uint32_t bytes = stride * static_cast<std::uint32_t>(impl_->size.height());
+  const std::uint32_t bytes = stride * impl_->height;
   void* mapping = allocation->second.mapping;
   void* mapData = nullptr;
   std::uint32_t mapStride = 0;
   if (allocation->second.bo != nullptr) {
-    mapping = gbm_bo_map(allocation->second.bo, 0, 0,
-                         static_cast<std::uint32_t>(impl_->size.width()),
-                         static_cast<std::uint32_t>(impl_->size.height()), GBM_BO_TRANSFER_WRITE,
+    mapping = gbm_bo_map(allocation->second.bo, 0, 0, impl_->width, impl_->height, GBM_BO_TRANSFER_WRITE,
                          &mapStride, &mapData);
   }
   if (mapping == nullptr || mapping == MAP_FAILED || allocation->second.size < bytes ||
@@ -410,10 +419,9 @@ bool PipeWireStream::submit(const QImage& source, quint64 seconds, quint32 nanos
     return false;
   }
   const std::uint32_t destinationStride = allocation->second.bo != nullptr ? mapStride : stride;
-  for (int row = 0; row < image.height(); ++row)
-    std::memcpy(static_cast<std::uint8_t*>(mapping) +
-                    static_cast<std::size_t>(row) * destinationStride,
-                image.constScanLine(row), static_cast<std::size_t>(image.width()) * 4U);
+  for (std::uint32_t row = 0; row < impl_->height; ++row)
+    std::memcpy(static_cast<std::uint8_t*>(mapping) + static_cast<std::size_t>(row) * destinationStride,
+                xrgb.data() + static_cast<std::size_t>(row) * impl_->width, static_cast<std::size_t>(impl_->width) * 4U);
   if (allocation->second.bo != nullptr) gbm_bo_unmap(allocation->second.bo, mapData);
   data.chunk->offset = 0;
   data.chunk->size = bytes;
@@ -432,5 +440,5 @@ bool PipeWireStream::submit(const QImage& source, quint64 seconds, quint32 nanos
   return true;
 }
 
-quint32 PipeWireStream::nodeId() const { return impl_->node.load(); }
-QString PipeWireStream::errorString() const { return impl_->error; }
+std::uint32_t PipeWireStream::node_id() const { return impl_->node.load(); }
+const std::string& PipeWireStream::error() const { return impl_->error; }

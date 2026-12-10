@@ -1,31 +1,27 @@
 find_package(PkgConfig REQUIRED)
-find_package(Qt6 REQUIRED COMPONENTS Core DBus Gui Widgets)
 pkg_check_modules(PIPEWIRE REQUIRED IMPORTED_TARGET libpipewire-0.3)
 pkg_check_modules(SPA REQUIRED IMPORTED_TARGET libspa-0.2)
 pkg_check_modules(LIBDRM REQUIRED IMPORTED_TARGET libdrm)
 pkg_check_modules(GBM REQUIRED IMPORTED_TARGET gbm)
-pkg_check_modules(XDG_DESKTOP_PORTAL REQUIRED xdg-desktop-portal)
-pkg_get_variable(XDG_DESKTOP_PORTAL_INTERFACES_DIR xdg-desktop-portal interfaces_dir)
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-  "${XDG_DESKTOP_PORTAL_INTERFACES_DIR}/org.freedesktop.impl.portal.Screenshot.xml"
-  "${XDG_DESKTOP_PORTAL_INTERFACES_DIR}/org.freedesktop.impl.portal.Request.xml"
-  "${XDG_DESKTOP_PORTAL_INTERFACES_DIR}/org.freedesktop.impl.portal.ScreenCast.xml"
-  "${XDG_DESKTOP_PORTAL_INTERFACES_DIR}/org.freedesktop.impl.portal.Session.xml"
-  "${XDG_DESKTOP_PORTAL_INTERFACES_DIR}/org.freedesktop.impl.portal.Access.xml"
-  "${XDG_DESKTOP_PORTAL_INTERFACES_DIR}/org.freedesktop.impl.portal.FileChooser.xml"
-  "${XDG_DESKTOP_PORTAL_INTERFACES_DIR}/org.freedesktop.impl.portal.Settings.xml"
-)
+# sd-bus: libsystemd, or basu where there is no systemd.
+pkg_search_module(SDBUS REQUIRED IMPORTED_TARGET libsystemd basu)
 
 add_executable(xdg-desktop-portal-zwwm
   src/main.cpp
   src/access_portal.cpp
   src/access_portal.hpp
+  src/bus.cpp
+  src/bus.hpp
   src/capture_client.cpp
   src/capture_client.hpp
+  src/captures.cpp
+  src/captures.hpp
+  src/dialogs.cpp
+  src/dialogs.hpp
   src/file_chooser_portal.cpp
   src/file_chooser_portal.hpp
-  src/image_writer.cpp
-  src/image_writer.hpp
+  src/loop.cpp
+  src/loop.hpp
   src/screenshot_portal.cpp
   src/screenshot_portal.hpp
   src/screencast_portal.cpp
@@ -34,25 +30,23 @@ add_executable(xdg-desktop-portal-zwwm
   src/settings_portal.hpp
   src/pipewire_stream.cpp
   src/pipewire_stream.hpp
-  vendor/stb_image_write.h
 )
 include("${CMAKE_CURRENT_SOURCE_DIR}/../packaging/freebsd/FreeBSDPatches.cmake")
 zwwm_freebsd_patch(xdg-desktop-portal-zwwm)
-set_target_properties(xdg-desktop-portal-zwwm PROPERTIES AUTOMOC ON)
-target_include_directories(xdg-desktop-portal-zwwm SYSTEM PRIVATE vendor)
+if(SDBUS_MODULE_NAME STREQUAL "basu")
+  target_compile_definitions(xdg-desktop-portal-zwwm PRIVATE ZWWM_SD_BUS_BASU)
+endif()
 target_link_libraries(xdg-desktop-portal-zwwm PRIVATE
   PkgConfig::PIPEWIRE
   PkgConfig::SPA
   PkgConfig::LIBDRM
   PkgConfig::GBM
+  PkgConfig::SDBUS
   zwayland-client
   zwwm::protocol_metadata
-  Qt6::Core
-  Qt6::DBus
-  Qt6::Gui
-  Qt6::Widgets
+  zwwm-ui
 )
-target_compile_options(xdg-desktop-portal-zwwm PRIVATE -Wall -Wextra -Wpedantic -Werror)
+target_compile_options(xdg-desktop-portal-zwwm PRIVATE ${ZWWM_VW_WARNINGS})
 
 include(GNUInstallDirs)
 install(TARGETS xdg-desktop-portal-zwwm RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")

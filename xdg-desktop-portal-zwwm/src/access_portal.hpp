@@ -1,62 +1,38 @@
 #pragma once
 
-#include <QDBusAbstractAdaptor>
-#include <QDBusMessage>
-#include <QDBusObjectPath>
-#include <QObject>
-#include <QPointer>
-#include <QVariantMap>
+#include "bus.hpp"
 
+#include <cstdint>
 #include <memory>
+#include <string>
 #include <unordered_map>
+#include <vector>
 
-class QDialog;
-class QDBusServiceWatcher;
-class ScreenshotPortal;
-class RequestObject;
+class Dialogs;
 
-class AccessPortal;
-
-class AccessAdaptor : public QDBusAbstractAdaptor {
-  Q_OBJECT
-  Q_CLASSINFO("D-Bus Interface", "org.freedesktop.impl.portal.Access")
-  Q_CLASSINFO("D-Bus Introspection", "  <interface name=\"org.freedesktop.impl.portal.Access\">\n"
-      "    <method name=\"AccessDialog\"><arg direction=\"in\" type=\"o\"/><arg direction=\"in\" type=\"s\"/><arg direction=\"in\" type=\"s\"/><arg direction=\"in\" type=\"s\"/><arg direction=\"in\" type=\"s\"/><arg direction=\"in\" type=\"s\"/><arg direction=\"in\" type=\"a{sv}\"/><arg direction=\"out\" type=\"u\"/><arg direction=\"out\" type=\"a{sv}\"/></method>\n"
-      "  </interface>\n")
-
+// org.freedesktop.impl.portal.Access: a grant or deny dialog.
+class AccessPortal {
  public:
-  AccessAdaptor(QObject* host, AccessPortal* portal);
+  AccessPortal(dbus::Bus& bus, Dialogs& dialogs);
+  bool export_object();
 
- public slots:
-  void AccessDialog(const QDBusObjectPath& handle, const QString& appId, const QString& parentWindow,
-                    const QString& title, const QString& subtitle, const QString& body,
-                    const QVariantMap& options);
-
- private:
-  AccessPortal* portal_ = nullptr;
-};
-
-class AccessPortal : public QObject {
-  Q_OBJECT
-
- public:
-  explicit AccessPortal(ScreenshotPortal* host, QObject* parent = nullptr);
-  void show(const QDBusMessage& call, const QDBusObjectPath& handle, const QString& appId,
-            const QString& title, const QString& subtitle, const QString& body,
-            const QVariantMap& options);
+  static int access_dialog_method(sd_bus_message* message, void* data, sd_bus_error* error);
 
  private:
   struct Pending {
-    QDBusMessage call;
-    QString path;
-    RequestObject* request = nullptr;
-    QDBusServiceWatcher* watcher = nullptr;
-    QPointer<QDialog> dialog;
+    dbus::Call call;
+    std::unique_ptr<dbus::Request> request;
+    std::uint64_t dialog = 0;
+    std::string app_id, title, subtitle, body, deny_label, grant_label, icon;
+    std::vector<zwui::Choice> choices;
   };
 
-  void complete(quint64 id, uint response);
+  void show(std::unique_ptr<Pending> pending, const std::string& handle);
+  void complete(std::uint64_t id, std::uint32_t response);
 
-  ScreenshotPortal* host_ = nullptr;
-  std::unordered_map<quint64, std::unique_ptr<Pending>> pending_;
-  quint64 nextId_ = 1;
+  dbus::Bus& bus_;
+  Dialogs& dialogs_;
+  dbus::Slot object_;
+  std::unordered_map<std::uint64_t, std::unique_ptr<Pending>> pending_;
+  std::uint64_t next_ = 1;
 };
