@@ -46,8 +46,6 @@ if freebsd
     'zwwm/src/nested_backend.cpp',
     'zwwm/src/runtime_backend.cpp',
     'zwwm/src/portal_capture.cpp',
-    'xdg-desktop-portal-zwwm/src/capture_client.cpp',
-    'xdg-desktop-portal-zwwm/src/pipewire_stream.cpp',
   ]
     name = src.replace('/src/', '-').replace('/', '-').replace('.cpp', '')
     freebsd_patched += {src: custom_target(
@@ -393,40 +391,65 @@ zwwm_compositor_dep = declare_dependency(
 
 pipewire = dependency('libpipewire-0.3', include_type: 'system')
 spa = dependency('libspa-0.2', include_type: 'system')
-qt6_dep = dependency('qt6', modules: ['Core', 'DBus', 'Gui', 'Widgets'])
-qt6 = import('qt6')
-portal_moc = qt6.preprocess(
-  moc_headers: files(
-    'xdg-desktop-portal-zwwm/src/access_portal.hpp',
-    'xdg-desktop-portal-zwwm/src/capture_client.hpp',
-    'xdg-desktop-portal-zwwm/src/file_chooser_portal.hpp',
-    'xdg-desktop-portal-zwwm/src/pipewire_stream.hpp',
-    'xdg-desktop-portal-zwwm/src/screenshot_portal.hpp',
-    'xdg-desktop-portal-zwwm/src/screencast_portal.hpp',
-    'xdg-desktop-portal-zwwm/src/settings_portal.hpp',
-  ),
-  dependencies: qt6_dep,
-)
-portal_helper = executable(
-  'xdg-desktop-portal-zwwm',
-  [
-    'xdg-desktop-portal-zwwm/src/main.cpp',
-    'xdg-desktop-portal-zwwm/src/access_portal.cpp',
-    freebsd_patched.get('xdg-desktop-portal-zwwm/src/capture_client.cpp', 'xdg-desktop-portal-zwwm/src/capture_client.cpp'),
-    'xdg-desktop-portal-zwwm/src/file_chooser_portal.cpp',
-    'xdg-desktop-portal-zwwm/src/image_writer.cpp',
-    'xdg-desktop-portal-zwwm/src/screenshot_portal.cpp',
-    'xdg-desktop-portal-zwwm/src/screencast_portal.cpp',
-    'xdg-desktop-portal-zwwm/src/settings_portal.cpp',
-    freebsd_patched.get('xdg-desktop-portal-zwwm/src/pipewire_stream.cpp', 'xdg-desktop-portal-zwwm/src/pipewire_stream.cpp'),
-    portal_moc,
-  ],
-  include_directories: [root_inc, include_directories('xdg-desktop-portal-zwwm/vendor', is_system: true)]
-    + (freebsd ? [include_directories('xdg-desktop-portal-zwwm/src')] : []),
-  dependencies: [pipewire, spa, libdrm, dependency('gbm'), zwayland_client_dep, protocol_client_dep, qt6_dep],
-  cpp_args: strict_cpp,
-  install: true,
-)
+# The portal and zwwm-screenshot draw their UI with vw (github:binarylinuxx/vw).
+vw_dep = dependency('vw', method: 'cmake', modules: ['vw::vw'], required: get_option('vw'))
+if vw_dep.found()
+  # sd-bus: libsystemd, or basu where there is no systemd.
+  sdbus_dep = dependency('libsystemd', required: false)
+  sdbus_args = []
+  if not sdbus_dep.found()
+    sdbus_dep = dependency('basu')
+    sdbus_args = ['-DZWWM_SD_BUS_BASU']
+  endif
+  # vw props are aggregates whose defaulted fields are left out on purpose.
+  vw_cpp = strict_cpp + ['-Wno-missing-designated-field-initializers']
+  zwwm_ui_inc = include_directories('zwwm-ui/include')
+  zwwm_ui = static_library(
+    'zwwm-ui',
+    [
+      'zwwm-ui/src/controls.cpp',
+      'zwwm-ui/src/file_browser.cpp',
+      'zwwm-ui/src/pixels.cpp',
+      'zwwm-ui/src/selection.cpp',
+    ],
+    include_directories: [zwwm_ui_inc, include_directories('zwwm-ui/vendor', is_system: true)],
+    dependencies: vw_dep,
+    cpp_args: vw_cpp,
+  )
+  zwwm_ui_dep = declare_dependency(link_with: zwwm_ui, include_directories: zwwm_ui_inc, dependencies: vw_dep)
+
+  portal_helper = executable(
+    'xdg-desktop-portal-zwwm',
+    [
+      'xdg-desktop-portal-zwwm/src/main.cpp',
+      'xdg-desktop-portal-zwwm/src/access_portal.cpp',
+      'xdg-desktop-portal-zwwm/src/bus.cpp',
+      'xdg-desktop-portal-zwwm/src/capture_client.cpp',
+      'xdg-desktop-portal-zwwm/src/captures.cpp',
+      'xdg-desktop-portal-zwwm/src/dialogs.cpp',
+      'xdg-desktop-portal-zwwm/src/file_chooser_portal.cpp',
+      'xdg-desktop-portal-zwwm/src/loop.cpp',
+      'xdg-desktop-portal-zwwm/src/screenshot_portal.cpp',
+      'xdg-desktop-portal-zwwm/src/screencast_portal.cpp',
+      'xdg-desktop-portal-zwwm/src/settings_portal.cpp',
+      'xdg-desktop-portal-zwwm/src/pipewire_stream.cpp',
+    ],
+    include_directories: [root_inc],
+    dependencies: [pipewire, spa, libdrm, dependency('gbm'), sdbus_dep, zwayland_client_dep, protocol_client_dep,
+                   zwwm_ui_dep],
+    cpp_args: vw_cpp + sdbus_args,
+    install: true,
+  )
+
+  executable(
+    'zwwm-screenshot',
+    ['zwwm-screenshot/src/clipboard.cpp', 'zwwm-screenshot/src/main.cpp'],
+    include_directories: [root_inc],
+    dependencies: [zwayland_client_dep, protocol_client_dep, zwwm_ui_dep],
+    cpp_args: vw_cpp,
+    install: true,
+  )
+endif
 
 if freebsd and not cpp_compiler.has_header('linux/input-event-codes.h', dependencies: dependency('libinput'))
   error('linux/input-event-codes.h not found; install devel/evdev-proto')

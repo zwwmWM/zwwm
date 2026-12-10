@@ -1,33 +1,17 @@
 #pragma once
 
-#include <QDBusAbstractAdaptor>
-#include <QDBusVariant>
-#include <QMap>
-#include <QStringList>
-#include <QVariantMap>
+#include "bus.hpp"
 
-class ScreenshotPortal;
-
-class SettingsAdaptor : public QDBusAbstractAdaptor {
-  Q_OBJECT
-  Q_CLASSINFO("D-Bus Interface", "org.freedesktop.impl.portal.Settings")
-  Q_CLASSINFO("D-Bus Introspection", "  <interface name=\"org.freedesktop.impl.portal.Settings\">\n"
-      "    <method name=\"ReadAll\"><arg direction=\"in\" type=\"as\"/><arg direction=\"out\" type=\"a{sa{sv}}\"/></method>\n"
-      "    <method name=\"Read\"><arg direction=\"in\" type=\"s\"/><arg direction=\"in\" type=\"s\"/><arg direction=\"out\" type=\"v\"/></method>\n"
-      "    <signal name=\"SettingChanged\"><arg type=\"s\"/><arg type=\"s\"/><arg type=\"v\"/></signal>\n"
-      "    <property access=\"read\" type=\"u\" name=\"version\"/>\n"
-      "  </interface>\n")
-  Q_PROPERTY(uint version READ version CONSTANT)
-
+// org.freedesktop.impl.portal.Settings: org.freedesktop.appearance color-scheme, fixed to dark.
+class SettingsPortal {
  public:
-  explicit SettingsAdaptor(ScreenshotPortal* host);
-  uint version() const { return 1; }
+  explicit SettingsPortal(dbus::Bus& bus) : bus_(bus) {}
+  bool export_object();
 
- public slots:
-  QMap<QString, QVariantMap> ReadAll(const QStringList& namespaces);
-  QDBusVariant Read(const QString& nameSpace, const QString& key);
+  static int read_all_method(sd_bus_message* message, void* data, sd_bus_error* error);
+  static int read_method(sd_bus_message* message, void* data, sd_bus_error* error);
 
- signals:
-  // Part of the interface; the single setting never changes, so it is never emitted.
-  void SettingChanged(const QString& nameSpace, const QString& key, const QDBusVariant& value);
+ private:
+  dbus::Bus& bus_;
+  dbus::Slot object_;
 };

@@ -120,7 +120,9 @@ target_link_libraries(zwwm PRIVATE
   ${CMAKE_DL_LIBS}
 )
 target_compile_options(zwwm PRIVATE -Wall -Wextra -Wpedantic -Werror)
-add_dependencies(zwwm xdg-desktop-portal-zwwm)
+if(TARGET xdg-desktop-portal-zwwm)
+  add_dependencies(zwwm xdg-desktop-portal-zwwm)
+endif()
 target_compile_definitions(zwwm PRIVATE
   ZWWM_PORTAL_EXECUTABLE="xdg-desktop-portal-zwwm"
   ZWWM_VERSION="${ZWWM_VERSION}"
