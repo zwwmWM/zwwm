@@ -1,0 +1,10 @@
+name: vw
+origin: x11-toolkits/vw
+comment: "C++23 Wayland widget library with its own Vulkan renderer"
+desc: "vw draws bars, docks, launchers, lock screens and windows on Wayland with its own Vulkan renderer. Headers, the CMake package and vw-shaderc are included."
+maintainer: "zwwmWM@users.noreply.github.com"
+www: "https://github.com/binarylinuxx/vw"
+prefix: /usr/local
+licenselogic: multi
+licenses: [BSD3CLAUSE, MIT]
+categories: [x11-toolkits, wayland]

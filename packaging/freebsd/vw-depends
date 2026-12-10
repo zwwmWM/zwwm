@@ -1,0 +1,7 @@
+vulkan-loader
+freetype2
+fontconfig
+harfbuzz
+cairo
+pipewire
+libxkbcommon

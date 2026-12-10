@@ -8,6 +8,7 @@ License:        BSD-3-Clause
 URL:            https://github.com/zwwmWM/zwwm
 Requires:       xorg-x11-server-Xwayland
 Requires:       xdg-desktop-portal
+Requires:       vw
 Recommends:     xdg-desktop-portal-gtk
 
 %global debug_package %{nil}

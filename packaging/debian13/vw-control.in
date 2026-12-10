@@ -1,0 +1,11 @@
+Package: vw
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: zwwmWM <zwwmWM@users.noreply.github.com>
+Section: libs
+Priority: optional
+Homepage: https://github.com/binarylinuxx/vw
+Depends: @SHLIBS@
+Description: C++23 Wayland widget library with its own Vulkan renderer
+ vw draws bars, docks, launchers, lock screens and windows on Wayland with its
+ own Vulkan renderer. This package holds the shared library.

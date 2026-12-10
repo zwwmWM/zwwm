@@ -9,6 +9,8 @@
 #   env         NAME=value lines exported for the build
 #   deps.sh     installs the build dependencies
 #   patches/    *.patch applied (-p1) to a copy of the source before building
+#   vw-package.sh  packages vw, built first by packaging/vw/build.sh at the revision
+#               flake.lock pins; reads VW_STAGE, VW_VERSION, VW_DATE and VW_REV
 #   package.sh  wraps the staged install; reads the ZWWM_* variables exported below
 # Every package is named <native name>-<dist>.<extension>.
 # packaging/freebsd/platform-patches is different: the build systems apply it themselves.
@@ -59,7 +61,18 @@ for patch_file in "$recipe"/patches/*.patch; do
   patch -d "$src" -p1 -f -s -i "$patch_file"
 done
 
-CC=clang CXX=clang++ meson setup "$work/build" "$src" --buildtype=release --prefix="$prefix"
+# vw draws the portal and zwwm-screenshot. It becomes packages of its own, which
+# zwwm's depends on, and zwwm builds against its staged install.
+VW_STAGE=$work/vw-stage
+bash "$here/vw/build.sh" "$src" "$work" "$prefix" "$VW_STAGE"
+read -r VW_REV VW_DATE < <(python3 -I "$here/vw/fetch.py" lock "$src/flake.lock" vw)
+VW_REV=${VW_REV:0:7}
+VW_VERSION=$(sed -n 's/^project(vw VERSION \([0-9.]*\).*/\1/p' "$work/vw-src/CMakeLists.txt")
+export VW_STAGE VW_REV VW_DATE VW_VERSION
+bash "$recipe/vw-package.sh"
+
+CC=clang CXX=clang++ meson setup "$work/build" "$src" --buildtype=release --prefix="$prefix" \
+  -Dcmake_prefix_path="$VW_STAGE$prefix"
 meson compile -C "$work/build"
 DESTDIR=$ZWWM_STAGE meson install -C "$work/build" --no-rebuild --strip
 
