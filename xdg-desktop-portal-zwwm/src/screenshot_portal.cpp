@@ -1,448 +1,235 @@
 #include "screenshot_portal.hpp"
 
-#include "capture_client.hpp"
-#include "image_writer.hpp"
+#include "captures.hpp"
+#include "dialogs.hpp"
 
-#include <QDBusConnection>
-#include <QDBusConnectionInterface>
-#include <QDBusError>
-#include <QDBusReply>
-#include <QDBusServiceWatcher>
-#include <QDialog>
-#include <QDialogButtonBox>
-#include <QComboBox>
-#include <QDir>
-#include <QFileDialog>
-#include <QLabel>
-#include <QMouseEvent>
-#include <QPainter>
-#include <QPainter>
-#include <QPixmap>
-#include <QPushButton>
-#include <QRadioButton>
-#include <QRubberBand>
-#include <QSaveFile>
-#include <QStandardPaths>
-#include <QUrl>
-#include <QVBoxLayout>
-#include <QWindow>
+#include <zwwm-ui/controls.hpp>
+#include <zwwm-ui/pixels.hpp>
+#include <zwwm-ui/theme.hpp>
 
-#include <zwayland/client/core.hpp>
-
-#include <algorithm>
-#include <cmath>
-#include <functional>
-#include <optional>
+#include <utility>
 
 namespace {
 
-namespace protocol = zwayland::generated;
+int version_two(sd_bus*, const char*, const char*, const char*, sd_bus_message* reply, void*, sd_bus_error*) {
+  return sd_bus_message_append(reply, "u", 2U);
+}
 
-constexpr auto kService = "org.freedesktop.impl.portal.desktop.zwwm";
-constexpr auto kObjectPath = "/org/freedesktop/portal/desktop";
-constexpr auto kFrontendService = "org.freedesktop.portal.Desktop";
-
-class RegionPreview final : public QWidget {
- public:
-  explicit RegionPreview(const QImage& image, QWidget* parent = nullptr) : QWidget(parent), image_(image) {
-    setMinimumSize(480, 300);
-    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-  }
-
-  std::function<void(const QRect&)> selected;
-
-  QRect selection() const { return previewSelection(); }
-  QRect previewRect() const { return fittedRect(); }
-
- protected:
-  void paintEvent(QPaintEvent*) override {
-    QPainter painter(this);
-    painter.fillRect(rect(), QColor(25, 28, 34));
-    painter.drawImage(fittedRect(), image_);
-  }
-  void mousePressEvent(QMouseEvent* event) override {
-    if (event->button() != Qt::LeftButton || !fittedRect().contains(event->position().toPoint())) return;
-    const std::optional<QPoint> point = clamp(event->position().toPoint());
-    if (!point.has_value()) return;
-    origin_ = *point;
-    current_ = *point;
-    if (band_ == nullptr) band_ = new QRubberBand(QRubberBand::Rectangle, this);
-    updateBand(); band_->show();
-  }
-  void mouseMoveEvent(QMouseEvent* event) override {
-    if (!origin_.has_value()) return;
-    const std::optional<QPoint> point = clamp(event->position().toPoint());
-    if (!point.has_value()) return;
-    current_ = *point; updateBand();
-  }
-  void mouseReleaseEvent(QMouseEvent* event) override {
-    if (!origin_.has_value() || event->button() != Qt::LeftButton) return;
-    const std::optional<QPoint> point = clamp(event->position().toPoint());
-    if (!point.has_value()) return;
-    current_ = *point;
-    const QRect selection = previewSelection();
-    origin_.reset();
-    if (band_ != nullptr) band_->hide();
-    if (selection.width() > 0 && selection.height() > 0 && selected) selected(selection);
-  }
-
- private:
-  QRect fittedRect() const {
-    if (image_.isNull()) return {};
-    QSize size = image_.size();
-    size.scale(contentsRect().size(), Qt::KeepAspectRatio);
-    return {contentsRect().center() - QPoint(size.width() / 2, size.height() / 2), size};
-  }
-  std::optional<QPoint> clamp(QPoint point) const {
-    const QRect area = fittedRect();
-    if (area.isEmpty()) return std::nullopt;
-    return QPoint{std::clamp(point.x(), area.left(), area.x() + area.width()),
-                  std::clamp(point.y(), area.top(), area.y() + area.height())};
-  }
-  QRect previewSelection() const {
-    const int left = std::min(origin_->x(), current_.x());
-    const int top = std::min(origin_->y(), current_.y());
-    return {left, top, std::abs(current_.x() - origin_->x()), std::abs(current_.y() - origin_->y())};
-  }
-  void updateBand() { if (band_ != nullptr) band_->setGeometry(previewSelection()); }
-
-  QImage image_;
-  std::optional<QPoint> origin_;
-  QPoint current_;
-  QRubberBand* band_ = nullptr;
+const sd_bus_vtable screenshot_vtable[] = {
+    SD_BUS_VTABLE_START(0),
+    SD_BUS_METHOD("Screenshot", "ossa{sv}", "ua{sv}", ScreenshotPortal::screenshot_method, SD_BUS_VTABLE_UNPRIVILEGED),
+    SD_BUS_METHOD("PickColor", "ossa{sv}", "ua{sv}", ScreenshotPortal::pick_color_method, SD_BUS_VTABLE_UNPRIVILEGED),
+    SD_BUS_PROPERTY("version", "u", version_two, 0, SD_BUS_VTABLE_PROPERTY_CONST),
+    SD_BUS_VTABLE_END,
 };
 
-QRect logicalRegion(const QRect& selection, const QRect& preview, const QSize& logical, int transform) {
-  if (selection.isEmpty() || preview.isEmpty() || logical.isEmpty()) return {};
-  const double x0 = static_cast<double>(selection.x() - preview.x()) / preview.width();
-  const double y0 = static_cast<double>(selection.y() - preview.y()) / preview.height();
-  const double x1 = static_cast<double>(selection.x() - preview.x() + selection.width()) / preview.width();
-  const double y1 = static_cast<double>(selection.y() - preview.y() + selection.height()) / preview.height();
-  double left = x0, top = y0, right = x1, bottom = y1;
-  if (transform == protocol::WL_OUTPUT_TRANSFORM_90) { left = y0; right = y1; top = 1.0 - x1; bottom = 1.0 - x0; }
-  else if (transform == protocol::WL_OUTPUT_TRANSFORM_180) { left = 1.0 - x1; right = 1.0 - x0; top = 1.0 - y1; bottom = 1.0 - y0; }
-  else if (transform == protocol::WL_OUTPUT_TRANSFORM_270) { left = 1.0 - y1; right = 1.0 - y0; top = x0; bottom = x1; }
-  const int x = std::clamp(static_cast<int>(std::floor(left * logical.width())), 0, logical.width());
-  const int y = std::clamp(static_cast<int>(std::floor(top * logical.height())), 0, logical.height());
-  const int r = std::clamp(static_cast<int>(std::ceil(right * logical.width())), x, logical.width());
-  const int b = std::clamp(static_cast<int>(std::ceil(bottom * logical.height())), y, logical.height());
-  return {x, y, r - x, b - y};
+std::vector<zwui::FileFilter> image_filters() {
+  return {{"PNG image", {"*.png"}, {}}, {"JPEG image", {"*.jpg", "*.jpeg"}, {}},
+          {"Bitmap image", {"*.bmp"}, {}}, {"TGA image", {"*.tga"}, {}}, {"PPM image", {"*.ppm"}, {}}};
 }
 
 }  // namespace
 
-ScreenshotAdaptor::ScreenshotAdaptor(ScreenshotPortal* parent) : QDBusAbstractAdaptor(parent) {}
+ScreenshotPortal::ScreenshotPortal(dbus::Bus& bus, Captures& captures, Dialogs& dialogs, zwui::Selection& selection)
+    : bus_(bus), captures_(captures), dialogs_(dialogs), selection_(selection) {}
 
-void ScreenshotAdaptor::Screenshot(const QDBusObjectPath& handle, const QString& appId,
-                                   const QString& parentWindow, const QVariantMap& options) {
-  auto* portal = static_cast<ScreenshotPortal*>(parent());
-  const QDBusMessage call = portal->message();
-  portal->setDelayedReply(true);
-  if (!portal->authorizedCaller(call.service())) {
-    portal->connection().send(call.createErrorReply(QDBusError::AccessDenied,
-                                                    QStringLiteral("caller is not xdg-desktop-portal")));
-    return;
-  }
-  portal->beginScreenshot(call, handle, appId, parentWindow, options);
-}
-
-void ScreenshotAdaptor::PickColor(const QDBusObjectPath&, const QString&, const QString&,
-                                  const QVariantMap&) {
-  auto* portal = static_cast<ScreenshotPortal*>(parent());
-  const QDBusMessage call = portal->message();
-  portal->setDelayedReply(true);
-  if (!portal->authorizedCaller(call.service())) {
-    portal->connection().send(call.createErrorReply(QDBusError::AccessDenied,
-                                                    QStringLiteral("caller is not xdg-desktop-portal")));
-    return;
-  }
-  portal->replyUnsupported(call);
-}
-
-ScreenshotPortal::ScreenshotPortal(CaptureClient* capture, QObject* parent)
-    : QObject(parent), capture_(capture) {
-  new ScreenshotAdaptor(this);
-  connect(capture_, &CaptureClient::captured, this, &ScreenshotPortal::captureReady);
-  connect(capture_, &CaptureClient::failed, this, [this](quint64 id) { complete(id, 2); });
-  connect(capture_, &CaptureClient::disconnected, this, [this] {
-    while (!pending_.empty()) complete(pending_.begin()->first, 2);
-  });
-}
-
-bool ScreenshotPortal::start() {
-  auto bus = QDBusConnection::sessionBus();
-  if (!bus.isConnected()) {
-    error_ = bus.lastError().message();
+bool ScreenshotPortal::export_object() {
+  sd_bus_slot* slot = nullptr;
+  if (sd_bus_add_object_vtable(bus_.get(), &slot, dbus::object_path, "org.freedesktop.impl.portal.Screenshot",
+                               screenshot_vtable, this) < 0)
     return false;
-  }
-  if (!bus.registerService(QString::fromLatin1(kService))) {
-    error_ = bus.lastError().message();
-    return false;
-  }
-  if (!bus.registerObject(QString::fromLatin1(kObjectPath), this, QDBusConnection::ExportAdaptors)) {
-    error_ = bus.lastError().message();
-    bus.unregisterService(QString::fromLatin1(kService));
-    return false;
-  }
+  object_ = dbus::Slot(slot);
   return true;
 }
 
-QString ScreenshotPortal::errorString() const { return error_; }
-
-bool ScreenshotPortal::authorizedCaller(const QString& sender) const {
-  auto* interface = QDBusConnection::sessionBus().interface();
-  if (interface == nullptr) return false;
-  const QDBusReply<QString> owner = interface->serviceOwner(QString::fromLatin1(kFrontendService));
-  return owner.isValid() && !owner.value().isEmpty() && owner.value() == sender;
+int ScreenshotPortal::screenshot_method(sd_bus_message* message, void* data, sd_bus_error*) {
+  return static_cast<ScreenshotPortal*>(data)->handle(message, false);
 }
 
-void ScreenshotPortal::beginScreenshot(const QDBusMessage& call, const QDBusObjectPath& handle,
-                                       const QString& appId, const QString& parentWindow,
-                                       const QVariantMap& options) {
-  const QString path = handle.path();
-  if (path.isEmpty() || path == QStringLiteral("/") ||
-      QDBusConnection::sessionBus().objectRegisteredAt(path) != nullptr) {
-    sendReply(call, 2);
+int ScreenshotPortal::pick_color_method(sd_bus_message* message, void* data, sd_bus_error*) {
+  return static_cast<ScreenshotPortal*>(data)->handle(message, true);
+}
+
+int ScreenshotPortal::handle(sd_bus_message* message, bool color) {
+  dbus::Call call(message);
+  if (!bus_.authorized(call)) {
+    bus_.reply_error(call, SD_BUS_ERROR_ACCESS_DENIED, "caller is not xdg-desktop-portal");
+    return 1;
+  }
+  const char* handle = nullptr;
+  const char* app_id = nullptr;
+  const char* parent = nullptr;
+  int r = sd_bus_message_read(message, "oss", &handle, &app_id, &parent);
+  if (r < 0) return r;
+  bool interactive = false;
+  r = dbus::read_options(message, [&](std::string_view key, std::string_view contents) {
+    if (key == "interactive") return dbus::read_bool(message, contents, interactive) ? 1 : 0;
+    return 0;
+  });
+  if (r < 0) return r;
+  begin(std::move(call), handle, app_id == nullptr ? "" : app_id, interactive, color);
+  return 1;
+}
+
+ScreenshotPortal::Pending* ScreenshotPortal::find(std::uint64_t id) {
+  const auto found = pending_.find(id);
+  return found == pending_.end() ? nullptr : found->second.get();
+}
+
+void ScreenshotPortal::begin(dbus::Call call, const std::string& handle, std::string app_id, bool interactive,
+                             bool color) {
+  if (!dbus::valid_handle(handle)) {
+    bus_.reply(call, 2);
     return;
   }
+  const std::uint64_t id = next_++;
   auto pending = std::make_unique<Pending>();
   pending->call = call;
-  pending->handle = path;
-  pending->appId = appId;
-  pending->parentWindow = parentWindow;
-  pending->interactive = options.value(QStringLiteral("interactive"), false).toBool();
-  pending->modal = options.value(QStringLiteral("modal"), true).toBool();
-  pending->request = new RequestObject(this);
-  pending->callerWatcher = new QDBusServiceWatcher(call.service(), QDBusConnection::sessionBus(),
-      QDBusServiceWatcher::WatchForUnregistration, this);
-  if (!QDBusConnection::sessionBus().registerObject(path, pending->request,
-                                                     QDBusConnection::ExportAllSlots)) {
-    pending->request->deleteLater();
-    sendReply(call, 2);
+  pending->app_id = std::move(app_id);
+  pending->interactive = interactive;
+  pending->color = color;
+  pending->request = std::make_unique<dbus::Request>(bus_, handle, call.sender(), [this, id] { complete(id, 1); },
+                                                     [this, id] { complete(id, 2); });
+  if (!pending->request->valid()) {
+    bus_.reply(call, 2);
     return;
   }
-  const quint64 id = nextId_++;
-  connect(pending->request, &RequestObject::closeRequested, this, [this, id] { complete(id, 1); });
-  connect(pending->callerWatcher, &QDBusServiceWatcher::serviceUnregistered, this,
-          [this, id] { complete(id, 2); });
+  Pending& request = *pending;
   pending_.emplace(id, std::move(pending));
-  if (options.value(QStringLiteral("interactive"), false).toBool()) showSourceChooser(id);
-  else if (!capture_->request(id)) complete(id, 2);
-}
 
-void ScreenshotPortal::replyUnsupported(const QDBusMessage& call) { sendReply(call, 2); }
-
-void ScreenshotPortal::captureReady(quint64 id, const QImage& image) {
-  const auto found = pending_.find(id);
-  if (found == pending_.end()) return;
-  found->second->image = image;
-  switch (found->second->stage) {
-    case Pending::Stage::regionPreview: showRegionSelector(id); return;
-    case Pending::Stage::fullCapture:
-    case Pending::Stage::windowCapture:
-    case Pending::Stage::regionCapture: break;
-    case Pending::Stage::confirmation:
-    case Pending::Stage::saving: complete(id, 2); return;
-  }
-  if (found->second->interactive) { showConfirmation(id); return; }
-  QString error;
-  const QString path = writeTemporaryScreenshot(image, &error);
-  if (path.isEmpty()) complete(id, 2);
-  else complete(id, 0, {{QStringLiteral("uri"), QUrl::fromLocalFile(path).toString(QUrl::FullyEncoded)}});
-}
-
-void ScreenshotPortal::showSourceChooser(quint64 id) {
-  const auto found = pending_.find(id);
-  if (found == pending_.end()) return;
-  auto& pending = *found->second;
-  auto* dialog = new QDialog;
-  dialog->setAttribute(Qt::WA_DeleteOnClose);
-  dialog->setWindowTitle(QStringLiteral("Choose screenshot source"));
-  dialog->setWindowModality(pending.modal ? Qt::ApplicationModal : Qt::NonModal);
-  auto* layout = new QVBoxLayout(dialog);
-  const QString application = pending.appId.isEmpty() ? QStringLiteral("An application") : pending.appId;
-  layout->addWidget(new QLabel(QStringLiteral("%1 wants to save a screenshot.").arg(application), dialog));
-  auto* full = new QRadioButton(QStringLiteral("Full Output"), dialog);
-  auto* window = new QRadioButton(QStringLiteral("Window"), dialog);
-  auto* region = new QRadioButton(QStringLiteral("Region"), dialog);
-  full->setChecked(true);
-  layout->addWidget(full); layout->addWidget(window);
-  auto* windows = new QComboBox(dialog);
-  const auto populateWindows = [this, windows, window, full] {
-    const quint64 current = windows->currentData().toULongLong();
-    windows->clear();
-    int selected = -1;
-    for (const auto& item : capture_->toplevels()) {
-      const QString title = item.title.isEmpty() ? QStringLiteral("Untitled window") : item.title;
-      const QString app = item.appId.isEmpty() ? QStringLiteral("unknown app") : item.appId;
-      windows->addItem(QStringLiteral("%1 — %2").arg(title, app), QVariant::fromValue(item.id));
-      if (item.id == current) selected = windows->count() - 1;
-    }
-    if (selected >= 0) windows->setCurrentIndex(selected);
-    window->setEnabled(windows->count() != 0);
-    if (!window->isEnabled() && window->isChecked()) full->setChecked(true);
-  };
-  for (const auto& item : capture_->toplevels()) {
-    const QString title = item.title.isEmpty() ? QStringLiteral("Untitled window") : item.title;
-    const QString app = item.appId.isEmpty() ? QStringLiteral("unknown app") : item.appId;
-    windows->addItem(QStringLiteral("%1 — %2").arg(title, app), QVariant::fromValue(item.id));
-  }
-  windows->setEnabled(false);
-  window->setEnabled(windows->count() != 0);
-  connect(window, &QRadioButton::toggled, windows, &QComboBox::setEnabled);
-  connect(capture_, &CaptureClient::toplevelsChanged, dialog, populateWindows);
-  layout->addWidget(windows); layout->addWidget(region);
-  layout->addWidget(new QLabel(QStringLiteral("Region selection is made on an aspect-correct output preview."), dialog));
-  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);
-  layout->addWidget(buttons);
-  connect(buttons, &QDialogButtonBox::accepted, dialog, &QDialog::accept);
-  connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
-  connect(dialog, &QDialog::accepted, this, [this, id, full, window, windows] {
-    const auto active = pending_.find(id);
-    if (active == pending_.end()) return;
-    auto& request = *active->second;
-    if (full->isChecked()) {
-      request.stage = Pending::Stage::fullCapture;
-      if (!capture_->request(id)) complete(id, 2);
-    } else if (window->isChecked()) {
-      request.stage = Pending::Stage::windowCapture;
-      if (!capture_->requestToplevel(id, windows->currentData().toULongLong())) complete(id, 2);
-    } else {
-      request.stage = Pending::Stage::regionPreview;
-      if (!capture_->request(id)) complete(id, 2);
-    }
-  });
-  connect(dialog, &QDialog::rejected, this, [this, id] { complete(id, 1); });
-  pending.confirmation = dialog;
-  applyParent(dialog, pending);
-  dialog->open();
-}
-
-void ScreenshotPortal::showRegionSelector(quint64 id) {
-  const auto found = pending_.find(id);
-  if (found == pending_.end()) return;
-  auto& pending = *found->second;
-  auto* dialog = new QDialog;
-  dialog->setAttribute(Qt::WA_DeleteOnClose);
-  dialog->setWindowTitle(QStringLiteral("Select screenshot region"));
-  dialog->setWindowModality(pending.modal ? Qt::ApplicationModal : Qt::NonModal);
-  auto* layout = new QVBoxLayout(dialog);
-  layout->addWidget(new QLabel(QStringLiteral("Drag a rectangle over the output preview."), dialog));
-  auto* preview = new RegionPreview(pending.image, dialog);
-  layout->addWidget(preview, 1);
-  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, dialog);
-  layout->addWidget(buttons);
-  connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
-  preview->selected = [this, id, dialog, preview](const QRect& selection) {
-    const auto active = pending_.find(id);
-    if (active == pending_.end()) return;
-    const QRect region = logicalRegion(selection, preview->previewRect(), capture_->outputLogicalSize(), capture_->outputTransform());
-    if (region.isEmpty()) return;
-    active->second->stage = Pending::Stage::regionCapture;
-    dialog->accept();
-    if (!capture_->requestRegion(id, region)) complete(id, 2);
-  };
-  connect(dialog, &QDialog::rejected, this, [this, id] { complete(id, 1); });
-  pending.confirmation = dialog;
-  applyParent(dialog, pending);
-  dialog->resize(760, 600);
-  dialog->open();
-}
-
-void ScreenshotPortal::showConfirmation(quint64 id) {
-  const auto found = pending_.find(id);
-  if (found == pending_.end()) return;
-  auto& pending = *found->second;
-  pending.stage = Pending::Stage::confirmation;
-  auto* dialog = new QDialog;
-  dialog->setAttribute(Qt::WA_DeleteOnClose);
-  dialog->setWindowTitle(QStringLiteral("Screenshot"));
-  dialog->setWindowModality(pending.modal ? Qt::ApplicationModal : Qt::NonModal);
-  auto* layout = new QVBoxLayout(dialog);
-  const QString application = pending.appId.isEmpty() ? QStringLiteral("An application") : pending.appId;
-  layout->addWidget(new QLabel(QStringLiteral("%1 requested a screenshot of the current output.").arg(application), dialog));
-  auto* preview = new QLabel(dialog);
-  preview->setAlignment(Qt::AlignCenter);
-  preview->setPixmap(QPixmap::fromImage(pending.image).scaled(720, 450, Qt::KeepAspectRatio,
-                                                               Qt::SmoothTransformation));
-  layout->addWidget(preview);
-  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, dialog);
-  layout->addWidget(buttons);
-  connect(buttons, &QDialogButtonBox::accepted, dialog, &QDialog::accept);
-  connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
-  connect(dialog, &QDialog::accepted, this, [this, id] { showFileDialog(id); });
-  connect(dialog, &QDialog::rejected, this, [this, id] { complete(id, 1); });
-  pending.confirmation = dialog;
-  applyParent(dialog, pending);
-  dialog->open();
-}
-
-void ScreenshotPortal::showFileDialog(quint64 id) {
-  const auto found = pending_.find(id);
-  if (found == pending_.end()) return;
-  auto& pending = *found->second;
-  pending.stage = Pending::Stage::saving;
-  auto* dialog = new QFileDialog;
-  dialog->setAttribute(Qt::WA_DeleteOnClose);
-  dialog->setAcceptMode(QFileDialog::AcceptSave);
-  dialog->setFileMode(QFileDialog::AnyFile);
-  dialog->setDefaultSuffix(QStringLiteral("png"));
-  dialog->setNameFilters(screenshotNameFilters());
-  dialog->selectNameFilter(screenshotNameFilters().front());
-  dialog->setWindowTitle(QStringLiteral("Save Screenshot"));
-  dialog->setWindowModality(pending.modal ? Qt::ApplicationModal : Qt::NonModal);
-  QString directory = QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
-  if (directory.isEmpty()) directory = QDir::homePath();
-  dialog->selectFile(QDir(directory).filePath(QStringLiteral("Screenshot.png")));
-  connect(dialog, &QFileDialog::accepted, this, [this, id, dialog] {
-    const auto found = pending_.find(id);
-    if (found == pending_.end()) return;
-    const QStringList files = dialog->selectedFiles();
-    if (files.size() != 1) {
-      complete(id, 1);
-      return;
-    }
-    QString error;
-    if (!writeScreenshot(files.front(), found->second->image, &error)) complete(id, 2);
-    else complete(id, 0, {{QStringLiteral("uri"),
-                            QUrl::fromLocalFile(files.front()).toString(QUrl::FullyEncoded)}});
-  });
-  connect(dialog, &QFileDialog::rejected, this, [this, id] { complete(id, 1); });
-  pending.fileDialog = dialog;
-  applyParent(dialog, pending);
-  dialog->open();
-}
-
-void ScreenshotPortal::complete(quint64 id, uint response, const QVariantMap& results) {
-  auto found = pending_.find(id);
-  if (found == pending_.end()) return;
-  auto pending = std::move(found->second);
-  pending_.erase(found);
-  capture_->cancel(id);
-  QDBusConnection::sessionBus().unregisterObject(pending->handle);
-  if (pending->confirmation != nullptr) pending->confirmation->reject();
-  if (pending->fileDialog != nullptr) pending->fileDialog->reject();
-  if (pending->request != nullptr) pending->request->deleteLater();
-  if (pending->callerWatcher != nullptr) pending->callerWatcher->deleteLater();
-  if (pending->foreignParent != nullptr) pending->foreignParent->deleteLater();
-  sendReply(pending->call, response, results);
-}
-
-void ScreenshotPortal::sendReply(const QDBusMessage& call, uint response, const QVariantMap& results) const {
-  QDBusConnection::sessionBus().send(call.createReply({QVariant::fromValue(response), results}));
-}
-
-void ScreenshotPortal::applyParent(QWidget* widget, Pending& pending) {
-  if (!pending.parentWindow.startsWith(QStringLiteral("x11:"))) return;
-  bool valid = false;
-  const qulonglong id = pending.parentWindow.sliced(4).toULongLong(&valid, 16);
-  if (!valid || id == 0) return;
-  widget->winId();
-  QWindow* foreign = QWindow::fromWinId(static_cast<WId>(id));
-  if (foreign == nullptr || widget->windowHandle() == nullptr) {
-    delete foreign;
+  if (!interactive && !color) {
+    request.capture = captures_.output(0, false, [this, id](std::optional<CaptureFrame> frame) {
+      Pending* current = find(id);
+      if (current == nullptr) return;
+      current->capture = 0;
+      if (!frame) return complete(id, 2);
+      const MonitorSource* monitor = captures_.client().monitor(0);
+      current->image = zwui::upright(to_bitmap(*frame), monitor == nullptr ? 0 : monitor->transform);
+      share(id);
+    });
+    if (request.capture == 0) complete(id, 2);
     return;
   }
-  widget->windowHandle()->setTransientParent(foreign);
-  pending.foreignParent = foreign;
+
+  if (selection_.active()) return complete(id, 2);
+  captures_.freeze([this, id](std::optional<std::vector<zwui::ScreenFrame>> frames) {
+    Pending* current = find(id);
+    if (current == nullptr) return;
+    if (!frames || selection_.active()) return complete(id, 2);
+    const std::string who = current->app_id.empty() ? "An application" : current->app_id;
+    zwui::Selection::Options options;
+    if (current->color) {
+      options.prompt = who + " wants to pick a colour. Click anywhere on the screen.";
+      options.modes = {zwui::SelectMode::color};
+      options.initial = zwui::SelectMode::color;
+    } else {
+      options.prompt = who + " wants to take a screenshot.";
+    }
+    current->selecting = true;
+    selection_.begin(std::move(*frames), captures_.windows(), std::move(options),
+                     [this, id](std::optional<zwui::SelectionResult> result) { selected(id, std::move(result)); });
+  });
+}
+
+void ScreenshotPortal::selected(std::uint64_t id, std::optional<zwui::SelectionResult> result) {
+  Pending* current = find(id);
+  if (current == nullptr) return;
+  current->selecting = false;
+  if (!result) return complete(id, 1);
+  switch (result->mode) {
+    case zwui::SelectMode::color: {
+      const auto color = result->color;
+      return complete(id, 0, {{"color", [color](sd_bus_message* m) {
+                                 return sd_bus_message_append(m, "v", "(ddd)", color[0], color[1], color[2]);
+                               }}});
+    }
+    case zwui::SelectMode::window:
+      current->capture = captures_.toplevel(result->window, false, [this, id](std::optional<CaptureFrame> frame) {
+        Pending* waiting = find(id);
+        if (waiting == nullptr) return;
+        waiting->capture = 0;
+        if (!frame) return complete(id, 2);
+        waiting->image = to_bitmap(*frame);
+        confirm(id);
+      });
+      if (current->capture == 0) complete(id, 2);
+      return;
+    case zwui::SelectMode::region:
+    case zwui::SelectMode::output:
+      if (result->pixels.empty()) return complete(id, 2);
+      current->image = std::move(result->pixels);
+      return confirm(id);
+  }
+}
+
+void ScreenshotPortal::confirm(std::uint64_t id) {
+  Pending* current = find(id);
+  if (current == nullptr) return;
+  current->dialog = dialogs_.show([this, id](vw::Ui& ui) {
+    Pending* shown = find(id);
+    if (shown == nullptr) return;
+    const std::string who = shown->app_id.empty() ? "An application" : shown->app_id;
+    std::vector<vw::Widget> content{ui.image({.bitmap = shown->image, .width = 512.0F, .height = 300.0F,
+                                              .fit = vw::ImageFit::contain, .radius = 8.0F})};
+    std::vector<vw::Widget> buttons{
+        zwui::button(ui, {.text = "Cancel", .on_click = [this, id] { complete(id, 1); }}),
+        zwui::button(ui, {.text = "Save As…", .on_click = [this, id] { save_as(id); }}),
+        zwui::button(ui, {.text = "Share", .primary = true, .on_click = [this, id] { share(id); }})};
+    zwui::dialog(ui, {.width = 560.0F, .title = "Share screenshot?",
+                      .body = who + " will receive this image."},
+                 std::move(content), std::move(buttons));
+    ui.keyboard([this, id](const vw::KeyEvent& key) {
+      if (key.name == "Escape") { complete(id, 1); return true; }
+      if (key.name == "Return") { share(id); return true; }
+      return false;
+    });
+    ui.toplevel({.refresh_interval = 30.0, .title = "Screenshot", .app_id = "xdg-desktop-portal-zwwm",
+                 .on_close = [this, id] { complete(id, 1); }});
+  });
+}
+
+void ScreenshotPortal::share(std::uint64_t id) {
+  Pending* current = find(id);
+  if (current == nullptr) return;
+  const std::filesystem::path path = write_temporary(zwui::encode(current->image, "png"), "png");
+  if (path.empty()) return complete(id, 2);
+  complete(id, 0, {{"uri", dbus::string_value(file_uri(path))}});
+}
+
+void ScreenshotPortal::save_as(std::uint64_t id) {
+  Pending* current = find(id);
+  if (current == nullptr) return;
+  if (current->dialog != 0) dialogs_.close(current->dialog);
+  zwui::FileRequest request{.mode = zwui::FileRequest::Mode::save, .title = "Save Screenshot",
+                            .folder = zwui::pictures_directory(), .name = zwui::timestamped_name("png"),
+                            .filters = image_filters()};
+  auto browser = std::make_shared<zwui::FileBrowser>(std::move(request), [this, id](std::optional<zwui::FileResult> result) {
+    Pending* saving = find(id);
+    if (saving == nullptr) return;
+    if (!result || result->paths.size() != 1) return complete(id, 1);
+    std::filesystem::path path = result->paths.front();
+    std::string extension = path.extension().string();
+    if (!extension.empty()) extension.erase(0, 1);
+    if (!zwui::supported_extension(extension)) {
+      const auto filters = image_filters();
+      extension = filters[result->filter.value_or(0) % filters.size()].globs.front().substr(2);
+      path += "." + extension;
+    }
+    if (!zwui::write_private(path, zwui::encode(saving->image, extension))) return complete(id, 2);
+    complete(id, 0, {{"uri", dbus::string_value(file_uri(path))}});
+  });
+  current->dialog = dialogs_.show([browser](vw::Ui& ui) { browser->build(ui); });
+}
+
+void ScreenshotPortal::complete(std::uint64_t id, std::uint32_t response, const dbus::Results& results) {
+  const auto found = pending_.find(id);
+  if (found == pending_.end()) return;
+  std::unique_ptr<Pending> pending = std::move(found->second);
+  pending_.erase(found);
+  if (pending->capture != 0) captures_.cancel(pending->capture);
+  if (pending->dialog != 0) dialogs_.close(pending->dialog);
+  if (pending->selecting) selection_.cancel();
+  bus_.reply(pending->call, response, results);
+  // The Request may be the caller (its Close or a vanished name); drop it later.
+  bus_.loop().post([request = std::shared_ptr<dbus::Request>(std::move(pending->request))] {});
 }

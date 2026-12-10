@@ -12,6 +12,6 @@ copyright and permission notices kept in each file.
 
 ## stb_image_write
 
-`xdg-desktop-portal-zwwm/vendor/stb_image_write.h` is from nothings/stb at
+`zwwm-ui/vendor/stb_image_write.h` is from nothings/stb at
 commit `2c980bb59875b0d32144a71867fbdebb2f77cd20`. Its dual MIT/public-domain
-license is retained in `xdg-desktop-portal-zwwm/vendor/LICENSE`.
+license is retained in `zwwm-ui/vendor/LICENSE`.
