@@ -102,6 +102,7 @@
               libinput
               libpng
               libxkbcommon
+              libX11
               libXcursor
               xorgproto
               wayland
