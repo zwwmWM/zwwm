@@ -12,6 +12,8 @@ plist=$ZWWM_WORK/plist
   while IFS= read -r name; do
     [[ -n $name ]] && pkg query "  \"%n\": {origin: \"%o\", version: \"%v\"}," "$name"
   done <"$ZWWM_RECIPE/depends"
+  # Built alongside by packaging/vw/build.sh, so not installed in the VM.
+  echo "  \"vw\": {origin: \"x11-toolkits/vw\", version: \"${VW_VERSION}.${VW_DATE}\"},"
   echo "}"
 } >"$manifest"
 pkg create -M "$manifest" -p "$plist" -r "$ZWWM_STAGE" -o "$ZWWM_OUT"
