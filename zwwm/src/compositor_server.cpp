@@ -3448,6 +3448,15 @@ struct CompositorServer::Impl {
   DmabufState dmabuf_state;
   std::vector<std::unique_ptr<OutputState>> outputs;
   std::vector<std::unique_ptr<OutputState>> retired_outputs;
+  // Layers of an output that vanished, kept a moment in case it returns: a
+  // reconfigured output is rebuilt and can be missing from one update.
+  struct ParkedLayer {
+    OutputId output;
+    SurfaceState* surface = nullptr;
+    std::shared_ptr<bool> alive;
+  };
+  std::vector<ParkedLayer> parked_layers;
+  int parked_timer = -1;
   OutputId active_output;
   ExternalActionHandler external_action = nullptr;
   void* external_action_data = nullptr;
@@ -3460,6 +3469,7 @@ struct CompositorServer::Impl {
     };
     release(outputs);
     release(retired_outputs);
+    if (parked_timer >= 0) seat_state.display->event_loop().remove(parked_timer);
   }
 };
 CompositorServer::CompositorServer(zwayland::server::Display* d, std::shared_ptr<const RuntimeConfig> config)
@@ -3725,17 +3735,13 @@ void CompositorServer::set_outputs(std::vector<OutputInfo> outputs) {
       return info.id == (*it)->info.id;
     });
     if (remains) { ++it; continue; }
-    // Remove output-pinned layers instead of moving them to another output.
+    // Output-pinned layers are not moved to another output; they wait for this
+    // one to come back and are closed if it does not.
     auto* removed = it->get();
     for (auto& roots : removed->layer_roots) for (auto* surface : roots) {
       auto* layer = surface == nullptr ? nullptr : surface->layer_surface;
       if (layer == nullptr || layer->output != removed->info.id) continue;
-      protocol::zwwm_layer_surface_v1_send_closed(*layer->resource);
-      layer->closed = true;
-      layer->mapped = false;
-      layer->configured = false;
-      layer->configure_requested = false;
-      layer->serials.clear();
+      impl_->parked_layers.push_back({removed->info.id, surface, surface->alive});
       const auto remove_tree = [&](const auto& self, SurfaceState* node) -> void {
         if (node == nullptr) return;
         if (node->entered_output == removed->info.id) {
@@ -3784,6 +3790,37 @@ void CompositorServer::set_outputs(std::vector<OutputInfo> outputs) {
   std::stable_sort(impl_->outputs.begin(), impl_->outputs.end(), [](const auto& left, const auto& right) {
     return left->info.connector < right->info.connector;
   });
+  // Parked layers whose output is back are pinned to it again and reconfigured.
+  std::erase_if(impl_->parked_layers, [&](const Impl::ParkedLayer& parked) {
+    auto* layer = parked.alive && *parked.alive ? parked.surface->layer_surface : nullptr;
+    if (layer == nullptr || layer->closed || layer->output != parked.output) return true;
+    auto* owner = output_state(&impl_->observer, parked.output);
+    if (owner == nullptr) return false;
+    owner->layer_roots[layer->current.layer].push_back(parked.surface);
+    reorder_layer_roots(&impl_->observer, parked.output, layer->current.layer);
+    layer->configure_requested = true;
+    notify_surface_tree(parked.surface);
+    return true;
+  });
+  if (!impl_->parked_layers.empty() && impl_->parked_timer < 0) {
+    impl_->parked_timer = impl_->seat_state.display->event_loop().add_timer(3000, [impl = impl_] {
+      impl->parked_timer = -1;
+      for (const auto& parked : impl->parked_layers) {
+        auto* layer = parked.alive && *parked.alive ? parked.surface->layer_surface : nullptr;
+        if (layer == nullptr || layer->closed) continue;
+        protocol::zwwm_layer_surface_v1_send_closed(*layer->resource);
+        layer->closed = true;
+        layer->mapped = false;
+        layer->configured = false;
+        layer->configure_requested = false;
+        layer->serials.clear();
+      }
+      impl->parked_layers.clear();
+    });
+  }
+  const auto parked = [&](const SurfaceState* surface) {
+    return std::ranges::any_of(impl_->parked_layers, [surface](const auto& entry) { return entry.surface == surface; });
+  };
   impl_->active_output = impl_->outputs.empty() ? OutputId{} : impl_->outputs.front()->info.id;
   impl_->observer.active_output = impl_->active_output;
   const auto output_exists = [&](OutputId id) {
@@ -3823,7 +3860,7 @@ void CompositorServer::set_outputs(std::vector<OutputInfo> outputs) {
       notify_surface_tree(surface);
     }
 #endif
-    if (surface->layer_surface != nullptr && !output_exists(surface->layer_surface->output)) {
+    if (surface->layer_surface != nullptr && !output_exists(surface->layer_surface->output) && !parked(surface)) {
       auto* layer = surface->layer_surface;
       if (layer->output) {
         if (!layer->closed) protocol::zwwm_layer_surface_v1_send_closed(*layer->resource);
