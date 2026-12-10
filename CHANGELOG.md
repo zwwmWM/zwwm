@@ -2,7 +2,41 @@
 
 All notable changes to zwwm are documented here.
 
-## Unreleased
+## 1.2.0 - 2026-12-10
+
+### Highlights
+
+- xdg-desktop-portal-zwwm is rewritten on [vw](https://github.com/binarylinuxx/vw)
+  and sd-bus; Qt is gone. Screenshot, PickColor, ScreenCast, Access and
+  FileChooser dialogs are vw windows, including a new vw file browser.
+- Portal dialogs and the selection overlay follow blxshell's generated Matugen
+  colours, mode and font, live; the Settings portal reports its colour scheme
+  and accent colour.
+- New `zwwm-screenshot`: region, window, screen and colour picking on a frozen
+  screen, saved to `~/Pictures/Screenshots` and copied through
+  wlr-data-control. The colour picker shows a pixel loupe and hex label.
+- 10-bit outputs are composed at 10 bits, and their captures keep them:
+  screencopy offers `XBGR2101010` beside `XRGB8888`, and screenshots are
+  16-bit PNGs.
+
+### Portal and screenshots
+
+- The selection frame is drawn by a GPU shader: rounded, translucent, glowing.
+- Window captures retry while zwwm prepares the window, and fall back to the
+  frozen screen.
+- Images are encoded by zwwm itself (PNG, PPM, BMP); stb is gone, and with it
+  JPEG and TGA output.
+
+### Compositor
+
+- Layer-shell surfaces survive an output being rebuilt by a config reload
+  instead of being closed.
+
+### Packaging
+
+- vw is built and packaged for each distribution (`vw`, plus `vw-dev` on
+  Debian and `vw-devel` on Fedora); zwwm's packages depend on it.
+
 
 ### Build
 
