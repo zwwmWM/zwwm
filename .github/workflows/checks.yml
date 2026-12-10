@@ -22,7 +22,7 @@ jobs:
         run: sh packaging/arch/deps.sh
       - name: Build zwwm
         run: |
-          CC=clang CXX=clang++ meson setup build --buildtype=release
+          CC=clang CXX=clang++ meson setup build --buildtype=release -Dvw=disabled
           meson compile -C build zwwm:executable
       - name: Check configurations
         run: bash checks/config.sh build/zwwm
