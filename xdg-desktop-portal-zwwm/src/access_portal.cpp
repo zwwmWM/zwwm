@@ -1,109 +1,107 @@
 #include "access_portal.hpp"
 
-#include "screenshot_portal.hpp"
+#include "dialogs.hpp"
+#include "loop.hpp"
 
-#include <QDBusConnection>
-#include <QDBusError>
-#include <QDBusServiceWatcher>
-#include <QDialog>
-#include <QDialogButtonBox>
-#include <QIcon>
-#include <QLabel>
-#include <QPushButton>
-#include <QStyle>
-#include <QVBoxLayout>
+#include <zwwm-ui/theme.hpp>
 
-AccessAdaptor::AccessAdaptor(QObject* host, AccessPortal* portal)
-    : QDBusAbstractAdaptor(host), portal_(portal) {}
+#include <utility>
 
-void AccessAdaptor::AccessDialog(const QDBusObjectPath& handle, const QString& appId,
-                                 const QString& parentWindow, const QString& title,
-                                 const QString& subtitle, const QString& body,
-                                 const QVariantMap& options) {
-  auto* host = static_cast<ScreenshotPortal*>(parent());
-  const QDBusMessage call = host->message();
-  host->setDelayedReply(true);
-  if (!host->authorizedCaller(call.service())) {
-    host->connection().send(call.createErrorReply(QDBusError::AccessDenied,
-                                                   QStringLiteral("caller is not xdg-desktop-portal")));
-    return;
-  }
-  (void)parentWindow;
-  portal_->show(call, handle, appId, title, subtitle, body, options);
+namespace {
+
+int version_one(sd_bus*, const char*, const char*, const char*, sd_bus_message* reply, void*, sd_bus_error*) {
+  return sd_bus_message_append(reply, "u", 1U);
 }
 
-AccessPortal::AccessPortal(ScreenshotPortal* host, QObject* parent)
-    : QObject(parent), host_(host) {
-  new AccessAdaptor(host, this);
+const sd_bus_vtable access_vtable[] = {
+    SD_BUS_VTABLE_START(0),
+    SD_BUS_METHOD("AccessDialog", "osssssa{sv}", "ua{sv}", AccessPortal::access_dialog_method,
+                  SD_BUS_VTABLE_UNPRIVILEGED),
+    SD_BUS_PROPERTY("version", "u", version_one, 0, SD_BUS_VTABLE_PROPERTY_CONST),
+    SD_BUS_VTABLE_END,
+};
+
+}  // namespace
+
+AccessPortal::AccessPortal(dbus::Bus& bus, Dialogs& dialogs) : bus_(bus), dialogs_(dialogs) {}
+
+bool AccessPortal::export_object() {
+  sd_bus_slot* slot = nullptr;
+  if (sd_bus_add_object_vtable(bus_.get(), &slot, dbus::object_path, "org.freedesktop.impl.portal.Access",
+                               access_vtable, this) < 0)
+    return false;
+  object_ = dbus::Slot(slot);
+  return true;
 }
 
-void AccessPortal::show(const QDBusMessage& call, const QDBusObjectPath& handle, const QString& appId,
-                        const QString& title, const QString& subtitle, const QString& body,
-                        const QVariantMap& options) {
-  const QString path = handle.path();
-  if (path.isEmpty() || path == QStringLiteral("/") ||
-      QDBusConnection::sessionBus().objectRegisteredAt(path) != nullptr) {
-    QDBusConnection::sessionBus().send(call.createReply({2U, QVariantMap{}}));
-    return;
+int AccessPortal::access_dialog_method(sd_bus_message* message, void* data, sd_bus_error*) {
+  auto* self = static_cast<AccessPortal*>(data);
+  dbus::Call call(message);
+  if (!self->bus_.authorized(call)) {
+    self->bus_.reply_error(call, SD_BUS_ERROR_ACCESS_DENIED, "caller is not xdg-desktop-portal");
+    return 1;
   }
-
-  const quint64 id = nextId_++;
+  const char *handle = nullptr, *app = nullptr, *parent = nullptr, *title = nullptr, *subtitle = nullptr,
+             *body = nullptr;
+  int r = sd_bus_message_read(message, "osssss", &handle, &app, &parent, &title, &subtitle, &body);
+  if (r < 0) return r;
   auto pending = std::make_unique<Pending>();
   pending->call = call;
-  pending->path = path;
-  pending->request = new RequestObject(this);
-  pending->watcher = new QDBusServiceWatcher(call.service(), QDBusConnection::sessionBus(),
-      QDBusServiceWatcher::WatchForUnregistration, this);
-  if (!QDBusConnection::sessionBus().registerObject(path, pending->request,
-                                                     QDBusConnection::ExportAllSlots)) {
-    pending->request->deleteLater();
-    pending->watcher->deleteLater();
-    QDBusConnection::sessionBus().send(call.createReply({2U, QVariantMap{}}));
-    return;
-  }
-
-  auto* dialog = new QDialog;
-  dialog->setAttribute(Qt::WA_DeleteOnClose);
-  dialog->setWindowTitle(title.isEmpty() ? QStringLiteral("Permission request") : title);
-  dialog->setModal(options.value(QStringLiteral("modal"), true).toBool());
-  auto* layout = new QVBoxLayout(dialog);
-  const QString heading = subtitle.isEmpty()
-                              ? (appId.isEmpty() ? title : QStringLiteral("%1 requests access").arg(appId))
-                              : subtitle;
-  if (!heading.isEmpty()) {
-    auto* label = new QLabel(heading, dialog);
-    QFont font = label->font(); font.setBold(true); label->setFont(font);
-    label->setWordWrap(true); layout->addWidget(label);
-  }
-  if (!body.isEmpty()) {
-    auto* label = new QLabel(body, dialog); label->setWordWrap(true); layout->addWidget(label);
-  }
-  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel | QDialogButtonBox::Ok, dialog);
-  buttons->button(QDialogButtonBox::Cancel)->setText(
-      options.value(QStringLiteral("deny_label"), QStringLiteral("Deny")).toString());
-  buttons->button(QDialogButtonBox::Ok)->setText(
-      options.value(QStringLiteral("grant_label"), QStringLiteral("Allow")).toString());
-  layout->addWidget(buttons);
-  connect(buttons, &QDialogButtonBox::accepted, dialog, &QDialog::accept);
-  connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
-  pending->dialog = dialog;
-  connect(pending->request, &RequestObject::closeRequested, this, [this,id] { complete(id, 1); });
-  connect(pending->watcher, &QDBusServiceWatcher::serviceUnregistered, this,
-          [this,id] { complete(id, 2); });
-  connect(dialog, &QDialog::accepted, this, [this,id] { complete(id, 0); });
-  connect(dialog, &QDialog::rejected, this, [this,id] { complete(id, 1); });
-  pending_.emplace(id, std::move(pending));
-  dialog->show();
+  pending->app_id = app == nullptr ? "" : app;
+  pending->title = title == nullptr ? "" : title;
+  pending->subtitle = subtitle == nullptr ? "" : subtitle;
+  pending->body = body == nullptr ? "" : body;
+  pending->deny_label = "Deny";
+  pending->grant_label = "Allow";
+  r = dbus::read_options(message, [&](std::string_view key, std::string_view contents) {
+    if (key == "deny_label") return dbus::read_string(message, contents, pending->deny_label) ? 1 : 0;
+    if (key == "grant_label") return dbus::read_string(message, contents, pending->grant_label) ? 1 : 0;
+    if (key == "icon") return dbus::read_string(message, contents, pending->icon) ? 1 : 0;
+    if (key == "choices") return dbus::read_choices(message, contents, pending->choices) ? 1 : 0;
+    return 0;
+  });
+  if (r < 0) return r;
+  self->show(std::move(pending), handle);
+  return 1;
 }
 
-void AccessPortal::complete(quint64 id, uint response) {
+void AccessPortal::show(std::unique_ptr<Pending> pending, const std::string& handle) {
+  if (!dbus::valid_handle(handle)) return bus_.reply(pending->call, 2);
+  const std::uint64_t id = next_++;
+  pending->request = std::make_unique<dbus::Request>(bus_, handle, pending->call.sender(),
+                                                     [this, id] { complete(id, 1); }, [this, id] { complete(id, 2); });
+  if (!pending->request->valid()) return bus_.reply(pending->call, 2);
+  Pending& shown = *pending;
+  pending_.emplace(id, std::move(pending));
+  shown.dialog = dialogs_.show([this, id](vw::Ui& ui) {
+    const auto found = pending_.find(id);
+    if (found == pending_.end()) return;
+    Pending& current = *found->second;
+    std::string heading = current.subtitle;
+    if (heading.empty()) heading = current.app_id.empty() ? current.title : current.app_id + " requests access";
+    std::vector<vw::Widget> content;
+    for (zwui::Choice& choice : current.choices) content.push_back(zwui::choice(ui, choice));
+    std::vector<vw::Widget> buttons{
+        zwui::button(ui, {.text = current.deny_label, .on_click = [this, id] { complete(id, 1); }}),
+        zwui::button(ui, {.text = current.grant_label, .primary = true, .on_click = [this, id] { complete(id, 0); }})};
+    zwui::dialog(ui, {.width = 440.0F, .title = heading, .body = current.body}, std::move(content), std::move(buttons));
+    ui.keyboard([this, id](const vw::KeyEvent& key) {
+      if (key.name == "Escape") { complete(id, 1); return true; }
+      return false;
+    });
+    ui.toplevel({.refresh_interval = 30.0, .title = current.title.empty() ? "Permission request" : current.title,
+                 .app_id = "xdg-desktop-portal-zwwm", .on_close = [this, id] { complete(id, 1); }});
+  });
+}
+
+void AccessPortal::complete(std::uint64_t id, std::uint32_t response) {
   const auto found = pending_.find(id);
   if (found == pending_.end()) return;
-  auto pending = std::move(found->second);
+  std::unique_ptr<Pending> pending = std::move(found->second);
   pending_.erase(found);
-  QDBusConnection::sessionBus().unregisterObject(pending->path);
-  if (pending->dialog != nullptr) pending->dialog->close();
-  pending->request->deleteLater();
-  pending->watcher->deleteLater();
-  QDBusConnection::sessionBus().send(pending->call.createReply({response, QVariantMap{}}));
+  if (pending->dialog != 0) dialogs_.close(pending->dialog);
+  dbus::Results results;
+  if (!pending->choices.empty()) results.emplace_back("choices", dbus::choices_value(pending->choices));
+  bus_.reply(pending->call, response, results);
+  bus_.loop().post([request = std::shared_ptr<dbus::Request>(std::move(pending->request))] {});
 }

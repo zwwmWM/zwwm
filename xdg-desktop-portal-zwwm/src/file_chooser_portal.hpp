@@ -1,72 +1,40 @@
 #pragma once
 
-#include <QDBusAbstractAdaptor>
-#include <QDBusMessage>
-#include <QDBusObjectPath>
-#include <QObject>
-#include <QPointer>
-#include <QVariantMap>
+#include "bus.hpp"
 
+#include <zwwm-ui/file_browser.hpp>
+
+#include <cstdint>
 #include <memory>
 #include <unordered_map>
 
-class QFileDialog;
-class QDBusServiceWatcher;
-class RequestObject;
-class ScreenshotPortal;
+class Dialogs;
 
-int runFileChooserProbe(const QString& mode);
-
-class FileChooserPortal;
-
-class FileChooserAdaptor : public QDBusAbstractAdaptor {
-  Q_OBJECT
-  Q_CLASSINFO("D-Bus Interface", "org.freedesktop.impl.portal.FileChooser")
-  Q_CLASSINFO("D-Bus Introspection", "  <interface name=\"org.freedesktop.impl.portal.FileChooser\">\n"
-      "    <method name=\"OpenFile\"><arg direction=\"in\" type=\"o\"/><arg direction=\"in\" type=\"s\"/><arg direction=\"in\" type=\"s\"/><arg direction=\"in\" type=\"s\"/><arg direction=\"in\" type=\"a{sv}\"/><arg direction=\"out\" type=\"u\"/><arg direction=\"out\" type=\"a{sv}\"/></method>\n"
-      "    <method name=\"SaveFile\"><arg direction=\"in\" type=\"o\"/><arg direction=\"in\" type=\"s\"/><arg direction=\"in\" type=\"s\"/><arg direction=\"in\" type=\"s\"/><arg direction=\"in\" type=\"a{sv}\"/><arg direction=\"out\" type=\"u\"/><arg direction=\"out\" type=\"a{sv}\"/></method>\n"
-      "    <method name=\"SaveFiles\"><arg direction=\"in\" type=\"o\"/><arg direction=\"in\" type=\"s\"/><arg direction=\"in\" type=\"s\"/><arg direction=\"in\" type=\"s\"/><arg direction=\"in\" type=\"a{sv}\"/><arg direction=\"out\" type=\"u\"/><arg direction=\"out\" type=\"a{sv}\"/></method>\n"
-      "    <property access=\"read\" type=\"u\" name=\"version\"/>\n"
-      "  </interface>\n")
-  Q_PROPERTY(uint version READ version CONSTANT)
-
+// org.freedesktop.impl.portal.FileChooser, drawn with zwui::FileBrowser.
+class FileChooserPortal {
  public:
-  FileChooserAdaptor(ScreenshotPortal* host, FileChooserPortal* portal);
-  uint version() const { return 4; }
+  FileChooserPortal(dbus::Bus& bus, Dialogs& dialogs);
+  bool export_object();
 
- public slots:
-  void OpenFile(const QDBusObjectPath& handle, const QString& appId, const QString& parentWindow,
-                const QString& title, const QVariantMap& options);
-  void SaveFile(const QDBusObjectPath& handle, const QString& appId, const QString& parentWindow,
-                const QString& title, const QVariantMap& options);
-  void SaveFiles(const QDBusObjectPath& handle, const QString& appId, const QString& parentWindow,
-                 const QString& title, const QVariantMap& options);
-
- private:
-  void begin(const QDBusObjectPath& handle, const QString& appId, const QString& parentWindow,
-             const QString& title, const QVariantMap& options, bool save, bool saveMultiple);
-  FileChooserPortal* portal_ = nullptr;
-};
-
-class FileChooserPortal : public QObject {
-  Q_OBJECT
-
- public:
-  explicit FileChooserPortal(ScreenshotPortal* host, QObject* parent = nullptr);
-  void show(const QDBusMessage& call, const QDBusObjectPath& handle, const QString& title,
-            const QVariantMap& options, bool save, bool saveMultiple);
+  static int open_file_method(sd_bus_message* message, void* data, sd_bus_error* error);
+  static int save_file_method(sd_bus_message* message, void* data, sd_bus_error* error);
+  static int save_files_method(sd_bus_message* message, void* data, sd_bus_error* error);
 
  private:
   struct Pending {
-    QDBusMessage call;
-    QString path;
-    RequestObject* request = nullptr;
-    QDBusServiceWatcher* watcher = nullptr;
-    QPointer<QFileDialog> dialog;
+    dbus::Call call;
+    std::unique_ptr<dbus::Request> request;
+    std::uint64_t dialog = 0;
+    std::shared_ptr<zwui::FileBrowser> browser;
+    std::vector<zwui::FileFilter> filters;
   };
 
-  void complete(quint64 id, uint response);
-  ScreenshotPortal* host_ = nullptr;
-  std::unordered_map<quint64, std::unique_ptr<Pending>> pending_;
-  quint64 nextId_ = 1;
+  int handle(sd_bus_message* message, zwui::FileRequest::Mode mode);
+  void complete(std::uint64_t id, std::uint32_t response, std::optional<zwui::FileResult> result = std::nullopt);
+
+  dbus::Bus& bus_;
+  Dialogs& dialogs_;
+  dbus::Slot object_;
+  std::unordered_map<std::uint64_t, std::unique_ptr<Pending>> pending_;
+  std::uint64_t next_ = 1;
 };
