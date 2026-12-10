@@ -153,7 +153,7 @@ void Bus::flush() { (void)sd_bus_flush(bus_); }
 bool Bus::authorized(const Call& call) {
   const std::string sender = call.sender();
   if (sender.empty()) return false;
-  sd_bus_error error = SD_BUS_ERROR_NULL;
+  sd_bus_error error{};
   sd_bus_message* reply = nullptr;
   const int r = sd_bus_call_method(bus_, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
                                    "GetNameOwner", &error, &reply, "s", frontend);

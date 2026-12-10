@@ -45,7 +45,7 @@ bool publish_activation_environment(sd_bus* bus) {
   for (const auto& [key, value] : environment)
     if (r >= 0) r = sd_bus_message_append(message, "{ss}", key.c_str(), value.c_str());
   if (r >= 0) r = sd_bus_message_close_container(message);
-  sd_bus_error error = SD_BUS_ERROR_NULL;
+  sd_bus_error error{};
   if (r >= 0) r = sd_bus_call(bus, message, 0, &error, nullptr);
   sd_bus_error_free(&error);
   if (message != nullptr) sd_bus_message_unref(message);
