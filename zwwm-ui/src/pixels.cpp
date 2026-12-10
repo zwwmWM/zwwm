@@ -1,7 +1,3 @@
-#define STBI_WRITE_NO_STDIO
-#define STB_IMAGE_WRITE_IMPLEMENTATION
-#include <stb_image_write.h>
-
 #include "zwwm-ui/pixels.hpp"
 
 #include <algorithm>
@@ -19,18 +15,32 @@
 namespace zwui {
 namespace {
 
-std::uint32_t pixel(const vw::Bitmap& bitmap, std::uint32_t x, std::uint32_t y) {
-  return (*bitmap.rgba)[static_cast<std::size_t>(y) * bitmap.width + x];
-}
-
 std::string lower(std::string_view text) {
   std::string result(text);
   std::ranges::transform(result, result.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
   return result;
 }
 
-void append(void* context, void* data, int size) {
-  if (size > 0) static_cast<std::string*>(context)->append(static_cast<const char*>(data), static_cast<std::size_t>(size));
+// Builds a bitmap of the same depth as `like` from a pixel function over the new size.
+template <typename Source>
+vw::Bitmap remap(const vw::Bitmap& like, std::uint32_t width, std::uint32_t height, Source source) {
+  const std::size_t count = static_cast<std::size_t>(width) * height;
+  if (like.rgba16) {
+    std::vector<std::uint64_t> pixels(count);
+    for (std::uint32_t y = 0; y < height; ++y)
+      for (std::uint32_t x = 0; x < width; ++x) {
+        const auto [sx, sy] = source(x, y);
+        pixels[static_cast<std::size_t>(y) * width + x] = (*like.rgba16)[static_cast<std::size_t>(sy) * like.width + sx];
+      }
+    return make_deep_bitmap(width, height, std::move(pixels));
+  }
+  std::vector<std::uint32_t> pixels(count);
+  for (std::uint32_t y = 0; y < height; ++y)
+    for (std::uint32_t x = 0; x < width; ++x) {
+      const auto [sx, sy] = source(x, y);
+      pixels[static_cast<std::size_t>(y) * width + x] = (*like.rgba)[static_cast<std::size_t>(sy) * like.width + sx];
+    }
+  return make_bitmap(width, height, std::move(pixels));
 }
 
 }  // namespace
@@ -38,6 +48,11 @@ void append(void* context, void* data, int size) {
 vw::Bitmap make_bitmap(std::uint32_t width, std::uint32_t height, std::vector<std::uint32_t> rgba) {
   return vw::Bitmap{.width = width, .height = height,
                     .rgba = std::make_shared<const std::vector<std::uint32_t>>(std::move(rgba))};
+}
+
+vw::Bitmap make_deep_bitmap(std::uint32_t width, std::uint32_t height, std::vector<std::uint64_t> rgba16) {
+  return vw::Bitmap{.width = width, .height = height,
+                    .rgba16 = std::make_shared<const std::vector<std::uint64_t>>(std::move(rgba16))};
 }
 
 vw::Bitmap from_xrgb(const void* data, std::uint32_t width, std::uint32_t height, std::uint32_t stride,
@@ -57,8 +72,27 @@ vw::Bitmap from_xrgb(const void* data, std::uint32_t width, std::uint32_t height
   return make_bitmap(width, height, std::move(pixels));
 }
 
+vw::Bitmap from_xbgr2101010(const void* data, std::uint32_t width, std::uint32_t height, std::uint32_t stride,
+                            bool y_invert) {
+  std::vector<std::uint64_t> pixels(static_cast<std::size_t>(width) * height);
+  const auto* bytes = static_cast<const unsigned char*>(data);
+  const auto widen = [](std::uint32_t value) { return static_cast<std::uint64_t>((value << 6U) | (value >> 4U)); };
+  for (std::uint32_t y = 0; y < height; ++y) {
+    const std::uint32_t row = y_invert ? height - 1 - y : y;
+    const unsigned char* source = bytes + static_cast<std::size_t>(row) * stride;
+    std::uint64_t* target = pixels.data() + static_cast<std::size_t>(y) * width;
+    for (std::uint32_t x = 0; x < width; ++x) {
+      std::uint32_t word;
+      std::memcpy(&word, source + static_cast<std::size_t>(x) * 4U, sizeof(word));
+      target[x] = widen(word & 0x3ffU) | (widen((word >> 10U) & 0x3ffU) << 16U) |
+                  (widen((word >> 20U) & 0x3ffU) << 32U) | (0xffffULL << 48U);
+    }
+  }
+  return make_deep_bitmap(width, height, std::move(pixels));
+}
+
 vw::Bitmap crop(const vw::Bitmap& bitmap, Rect area) {
-  if (bitmap.empty() || !bitmap.rgba) return {};
+  if (bitmap.empty()) return {};
   const int width = static_cast<int>(bitmap.width);
   const int height = static_cast<int>(bitmap.height);
   const int left = std::clamp(area.x, 0, width);
@@ -66,75 +100,109 @@ vw::Bitmap crop(const vw::Bitmap& bitmap, Rect area) {
   const int right = std::clamp(area.x + area.width, left, width);
   const int bottom = std::clamp(area.y + area.height, top, height);
   if (right <= left || bottom <= top) return {};
-  std::vector<std::uint32_t> pixels;
-  pixels.reserve(static_cast<std::size_t>(right - left) * static_cast<std::size_t>(bottom - top));
-  for (int y = top; y < bottom; ++y) {
-    const auto row = bitmap.rgba->begin() + static_cast<std::ptrdiff_t>(y) * width;
-    pixels.insert(pixels.end(), row + left, row + right);
-  }
-  return make_bitmap(static_cast<std::uint32_t>(right - left), static_cast<std::uint32_t>(bottom - top),
-                     std::move(pixels));
+  return remap(bitmap, static_cast<std::uint32_t>(right - left), static_cast<std::uint32_t>(bottom - top),
+               [left, top](std::uint32_t x, std::uint32_t y) {
+                 return std::pair{x + static_cast<std::uint32_t>(left), y + static_cast<std::uint32_t>(top)};
+               });
 }
 
 vw::Bitmap upright(const vw::Bitmap& bitmap, int wl_transform) {
   const int turn = wl_transform & 3;
-  if (turn == 0 || bitmap.empty() || !bitmap.rgba) return bitmap;
+  if (turn == 0 || bitmap.empty()) return bitmap;
   const std::uint32_t bw = bitmap.width;
   const std::uint32_t bh = bitmap.height;
   const bool swap = turn != 2;
-  const std::uint32_t width = swap ? bh : bw;
-  const std::uint32_t height = swap ? bw : bh;
-  std::vector<std::uint32_t> pixels(static_cast<std::size_t>(width) * height);
-  for (std::uint32_t y = 0; y < height; ++y) {
-    for (std::uint32_t x = 0; x < width; ++x) {
-      std::uint32_t sx = x;
-      std::uint32_t sy = y;
-      if (turn == 1) { sx = bw - 1 - y; sy = x; }
-      else if (turn == 2) { sx = bw - 1 - x; sy = bh - 1 - y; }
-      else { sx = y; sy = bh - 1 - x; }
-      pixels[static_cast<std::size_t>(y) * width + x] = pixel(bitmap, sx, sy);
-    }
+  return remap(bitmap, swap ? bh : bw, swap ? bw : bh, [turn, bw, bh](std::uint32_t x, std::uint32_t y) {
+    if (turn == 1) return std::pair{bw - 1 - y, x};
+    if (turn == 2) return std::pair{bw - 1 - x, bh - 1 - y};
+    return std::pair{y, bh - 1 - x};
+  });
+}
+
+std::uint32_t rgba8_at(const vw::Bitmap& bitmap, std::uint32_t x, std::uint32_t y) {
+  if (bitmap.empty() || x >= bitmap.width || y >= bitmap.height) return 0xff000000U;
+  const std::size_t index = static_cast<std::size_t>(y) * bitmap.width + x;
+  if (bitmap.rgba16) {
+    const std::uint64_t value = (*bitmap.rgba16)[index];
+    return static_cast<std::uint32_t>(((value >> 8U) & 0xffU) | (((value >> 24U) & 0xffU) << 8U) |
+                                      (((value >> 40U) & 0xffU) << 16U) | (((value >> 56U) & 0xffU) << 24U));
   }
-  return make_bitmap(width, height, std::move(pixels));
+  return (*bitmap.rgba)[index];
 }
 
 std::array<double, 3> color_at(const vw::Bitmap& bitmap, std::uint32_t x, std::uint32_t y) {
-  if (bitmap.empty() || !bitmap.rgba || x >= bitmap.width || y >= bitmap.height) return {0, 0, 0};
-  const std::uint32_t value = pixel(bitmap, x, y);
+  if (bitmap.empty() || x >= bitmap.width || y >= bitmap.height) return {0, 0, 0};
+  const std::size_t index = static_cast<std::size_t>(y) * bitmap.width + x;
+  if (bitmap.rgba16) {
+    const std::uint64_t value = (*bitmap.rgba16)[index];
+    return {static_cast<double>(value & 0xffffU) / 65535.0, static_cast<double>((value >> 16U) & 0xffffU) / 65535.0,
+            static_cast<double>((value >> 32U) & 0xffffU) / 65535.0};
+  }
+  const std::uint32_t value = (*bitmap.rgba)[index];
   return {static_cast<double>(value & 0xffU) / 255.0, static_cast<double>((value >> 8U) & 0xffU) / 255.0,
           static_cast<double>((value >> 16U) & 0xffU) / 255.0};
 }
 
 bool supported_extension(std::string_view extension) {
   const std::string name = lower(extension);
-  return name == "png" || name == "jpg" || name == "jpeg" || name == "bmp" || name == "tga" || name == "ppm";
+  return name == "png" || name == "bmp" || name == "ppm";
 }
 
 std::string encode(const vw::Bitmap& bitmap, std::string_view extension) {
-  if (bitmap.empty() || !bitmap.rgba) return {};
-  const int width = static_cast<int>(bitmap.width);
-  const int height = static_cast<int>(bitmap.height);
-  std::vector<unsigned char> rgb(static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 3U);
-  for (std::size_t index = 0; index < bitmap.rgba->size(); ++index) {
-    const std::uint32_t value = (*bitmap.rgba)[index];
-    rgb[index * 3U] = static_cast<unsigned char>(value & 0xffU);
-    rgb[index * 3U + 1U] = static_cast<unsigned char>((value >> 8U) & 0xffU);
-    rgb[index * 3U + 2U] = static_cast<unsigned char>((value >> 16U) & 0xffU);
-  }
+  if (bitmap.empty()) return {};
   const std::string name = lower(extension);
+  if (name == "png") return encode_png(bitmap);
+  const std::size_t width = bitmap.width, height = bitmap.height;
   std::string bytes;
-  int result = 0;
-  if (name == "png") result = stbi_write_png_to_func(append, &bytes, width, height, 3, rgb.data(), width * 3);
-  else if (name == "bmp") result = stbi_write_bmp_to_func(append, &bytes, width, height, 3, rgb.data());
-  else if (name == "tga") result = stbi_write_tga_to_func(append, &bytes, width, height, 3, rgb.data());
-  else if (name == "jpg" || name == "jpeg")
-    result = stbi_write_jpg_to_func(append, &bytes, width, height, 3, rgb.data(), 90);
-  else if (name == "ppm") {
-    bytes = "P6\n" + std::to_string(width) + ' ' + std::to_string(height) + "\n255\n";
-    bytes.append(reinterpret_cast<const char*>(rgb.data()), rgb.size());
-    result = 1;
+  if (name == "ppm") {
+    // Sixteen bits a sample (big-endian) for deep bitmaps, eight otherwise.
+    const bool deep = static_cast<bool>(bitmap.rgba16);
+    bytes = "P6\n" + std::to_string(width) + ' ' + std::to_string(height) + (deep ? "\n65535\n" : "\n255\n");
+    bytes.reserve(bytes.size() + width * height * (deep ? 6 : 3));
+    for (std::size_t index = 0; index < width * height; ++index)
+      for (const unsigned shift : {0U, 1U, 2U}) {
+        if (deep) {
+          const auto sample = static_cast<std::uint32_t>(((*bitmap.rgba16)[index] >> (16U * shift)) & 0xffffU);
+          bytes.push_back(static_cast<char>(sample >> 8U));
+          bytes.push_back(static_cast<char>(sample & 0xffU));
+        } else {
+          bytes.push_back(static_cast<char>(((*bitmap.rgba)[index] >> (8U * shift)) & 0xffU));
+        }
+      }
+    return bytes;
   }
-  return result == 0 ? std::string{} : bytes;
+  if (name == "bmp") {
+    // 24-bit BGR, bottom row first, rows padded to four bytes; BMP has no deeper format here.
+    const std::size_t row = (width * 3 + 3) & ~std::size_t{3};
+    const std::size_t image = row * height;
+    const auto le = [&bytes](std::uint32_t value, int count) {
+      for (int i = 0; i < count; ++i) bytes.push_back(static_cast<char>((value >> (8 * i)) & 0xffU));
+    };
+    bytes = "BM";
+    le(static_cast<std::uint32_t>(54 + image), 4);
+    le(0, 4);
+    le(54, 4);
+    le(40, 4);
+    le(static_cast<std::uint32_t>(width), 4);
+    le(static_cast<std::uint32_t>(height), 4);
+    le(1, 2);
+    le(24, 2);
+    le(0, 4);
+    le(static_cast<std::uint32_t>(image), 4);
+    le(2835, 4);
+    le(2835, 4);
+    le(0, 4);
+    le(0, 4);
+    for (std::size_t y = height; y-- > 0;) {
+      for (std::size_t x = 0; x < width; ++x) {
+        const std::uint32_t value = rgba8_at(bitmap, static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y));
+        for (const unsigned shift : {16U, 8U, 0U}) bytes.push_back(static_cast<char>((value >> shift) & 0xffU));
+      }
+      bytes.append(row - width * 3, '\0');
+    }
+    return bytes;
+  }
+  return {};
 }
 
 bool write_private(const std::filesystem::path& path, std::string_view bytes) {
