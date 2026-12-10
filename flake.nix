@@ -2,11 +2,22 @@
   description = "zwwm: an event-driven C++ Wayland compositor";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  # The portal and zwwm-screenshot draw their UI with vw.
+  inputs.vw = {
+    url = "github:binarylinuxx/vw";
+    inputs.nixpkgs.follows = "nixpkgs";
+  };
 
-  outputs = { self, nixpkgs }:
+  outputs = { self, nixpkgs, vw }:
     let
       systems = [ "x86_64-linux" "aarch64-linux" ];
       forAllSystems = nixpkgs.lib.genAttrs systems;
+      # vw compiles zwayland in; build it from this tree so both sides share the wire code.
+      zwaylandSource = nixpkgs.lib.fileset.toSource {
+        root = ./.;
+        fileset = nixpkgs.lib.fileset.unions [ ./zwayland-scanner ./zwayland ./zwwm-protocols ];
+      };
+      vwFor = system: vw.packages.${system}.vw.override { zwwm = zwaylandSource; };
     in {
       overlays.default = final: prev: {
         zwayland-scanner = final.callPackage ./nix/zwayland-scanner.nix {
@@ -38,10 +49,11 @@
               inherit self;
               stdenv = pkgs.clangStdenv;
               xwaylandSupport = xwayland;
-              wrapQtAppsHook = pkgs.qt6.wrapQtAppsHook;
+              vw = vwFor system;
             };
         in {
           inherit (pkgs) zwayland zwayland-scanner zwwm-protocols zwwm-vlk zterm libzterm zw-lang;
+          vw = vwFor system;
           default = mkZwwm { };
           zwwm = mkZwwm { };
           zwwm-no-xwayland = mkZwwm { xwayland = false; };
@@ -95,13 +107,12 @@
               libxcb
               pipewire
               pipewire.dev
-              qt6.qtbase
-              qt6.qtbase.dev
-              qt6.qtwayland
               seatd
+              systemdLibs
               xdg-desktop-portal
               xdg-desktop-portal-gtk
             ];
+            buildInputs = [ (vwFor system) ];
             shellHook = ''
               export CC=clang
               export CXX=clang++

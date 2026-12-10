@@ -6,7 +6,7 @@ libxkbcommon
 libxcb
 libXcursor
 pipewire
-qt6-base
+basu
 seatd
 libinput
 libudev-devd

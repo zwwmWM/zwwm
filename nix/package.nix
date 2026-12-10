@@ -6,7 +6,6 @@
 , ninja
 , pkg-config
 , makeWrapper
-, wrapQtAppsHook
 , dbus
 , fontconfig
 , freetype
@@ -22,8 +21,9 @@
 , libXcursor
 , libxcb
 , pipewire
-, qt6
 , seatd
+, systemdLibs
+, vw
 , xdg-desktop-portal
 , xdg-desktop-portal-gtk
 , xwayland
@@ -47,6 +47,8 @@ stdenv.mkDerivation {
       ../THIRD_PARTY.md
       ../zwwm-session
       ../xdg-desktop-portal-zwwm
+      ../zwwm-ui
+      ../zwwm-screenshot
       ../zw-lang
       ../zwayland-scanner
       ../zwayland
@@ -59,7 +61,7 @@ stdenv.mkDerivation {
     ];
   };
 
-  nativeBuildInputs = [ cmake ninja pkg-config makeWrapper wrapQtAppsHook ];
+  nativeBuildInputs = [ cmake ninja pkg-config makeWrapper ];
 
   buildInputs = [
     dbus
@@ -76,9 +78,9 @@ stdenv.mkDerivation {
     libxkbcommon
     libXcursor
     pipewire
-    qt6.qtbase
-    qt6.qtwayland
     seatd
+    systemdLibs
+    vw
     xdg-desktop-portal
   ] ++ lib.optional xwaylandSupport libxcb;
 
@@ -86,10 +88,7 @@ stdenv.mkDerivation {
     (lib.cmakeBool "XWAYLAND_ENABLE" xwaylandSupport)
   ];
 
-  dontWrapQtApps = true;
-
   postFixup = ''
-    wrapQtApp "$out/bin/xdg-desktop-portal-zwwm"
     wrapProgram "$out/bin/zwwm-session" \
       --prefix PATH : "$out/bin:${lib.makeBinPath ([ dbus xdg-desktop-portal xdg-desktop-portal-gtk ] ++ lib.optional xwaylandSupport xwayland)}" \
       --prefix XDG_DATA_DIRS : "$out/share" \

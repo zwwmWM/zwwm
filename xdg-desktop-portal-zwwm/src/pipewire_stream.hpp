@@ -1,29 +1,31 @@
 #pragma once
 
-#include <QImage>
-#include <QObject>
-#include <QSize>
-
+#include <cstdint>
+#include <functional>
 #include <memory>
+#include <string>
+#include <vector>
 
-class PipeWireStream : public QObject {
-  Q_OBJECT
-
+// A PipeWire video source fed with XRGB8888 frames. Callbacks arrive
+// through `post`, on the portal loop.
+class PipeWireStream {
  public:
-  explicit PipeWireStream(QSize size, QObject* parent = nullptr);
-  ~PipeWireStream() override;
+  PipeWireStream(std::uint32_t width, std::uint32_t height, std::function<void(std::function<void()>)> post);
+  ~PipeWireStream();
+  PipeWireStream(const PipeWireStream&) = delete;
+  PipeWireStream& operator=(const PipeWireStream&) = delete;
 
   bool start();
-  bool submit(const QImage& image, quint64 monotonicSeconds, quint32 monotonicNanoseconds);
-  quint32 nodeId() const;
-  QString errorString() const;
+  bool submit(const std::vector<std::uint32_t>& xrgb, std::uint64_t seconds, std::uint32_t nanoseconds);
+  std::uint32_t node_id() const;
+  const std::string& error() const;
 
- signals:
-  void ready();
-  void failed();
-  void frameNeeded();
+  std::function<void()> on_ready;
+  std::function<void()> on_failed;
+  std::function<void()> on_frame_needed;
 
  private:
   struct Impl;
+  std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
   std::unique_ptr<Impl> impl_;
 };
