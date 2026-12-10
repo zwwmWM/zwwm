@@ -9,7 +9,8 @@
 #include <string_view>
 #include <vector>
 
-// 8-bit vw::Bitmap helpers: build, crop, orient and encode captures.
+// vw::Bitmap helpers for captures, eight bits a channel (rgba) or sixteen
+// (rgba16, from 10-bit outputs): build, crop, orient and encode.
 namespace zwui {
 
 struct Rect {
@@ -23,17 +24,26 @@ struct Rect {
 };
 
 vw::Bitmap make_bitmap(std::uint32_t width, std::uint32_t height, std::vector<std::uint32_t> rgba);
+vw::Bitmap make_deep_bitmap(std::uint32_t width, std::uint32_t height, std::vector<std::uint64_t> rgba16);
 // XRGB8888 rows (wl_shm) into an opaque bitmap; flips when y_invert.
 vw::Bitmap from_xrgb(const void* data, std::uint32_t width, std::uint32_t height, std::uint32_t stride,
                      bool y_invert);
+// XBGR2101010 rows into a sixteen-bit bitmap.
+vw::Bitmap from_xbgr2101010(const void* data, std::uint32_t width, std::uint32_t height, std::uint32_t stride,
+                            bool y_invert);
 vw::Bitmap crop(const vw::Bitmap& bitmap, Rect area);
 // Turns a capture in wl_output buffer orientation upright; flipped transforms count as unflipped.
 vw::Bitmap upright(const vw::Bitmap& bitmap, int wl_transform);
-// The pixel's colour as 0-1 red, green, blue.
+// The pixel's colour as 0-1 red, green, blue, at the bitmap's full depth.
 std::array<double, 3> color_at(const vw::Bitmap& bitmap, std::uint32_t x, std::uint32_t y);
+// The pixel as 8-bit RGBA (red in the low byte), for drawing.
+std::uint32_t rgba8_at(const vw::Bitmap& bitmap, std::uint32_t x, std::uint32_t y);
 
-// Formats by file extension: png, jpg/jpeg, bmp, tga, ppm. Empty on failure.
+// Formats by file extension: png and ppm (sixteen bits for deep bitmaps), bmp
+// (eight). Empty on failure.
 std::string encode(const vw::Bitmap& bitmap, std::string_view extension);
+// PNG: RGB or RGBA, eight or sixteen bits a channel to match the bitmap (png.cpp).
+std::string encode_png(const vw::Bitmap& bitmap);
 bool supported_extension(std::string_view extension);
 // Writes through a temporary file and a rename, readable by the owner only.
 bool write_private(const std::filesystem::path& path, std::string_view bytes);

@@ -423,10 +423,11 @@ if vw_dep.found()
       'zwwm-ui/src/controls.cpp',
       'zwwm-ui/src/file_browser.cpp',
       'zwwm-ui/src/pixels.cpp',
+      'zwwm-ui/src/png.cpp',
       'zwwm-ui/src/selection.cpp',
       'zwwm-ui/src/theme.cpp',
     ],
-    include_directories: [zwwm_ui_inc, include_directories('zwwm-ui/vendor', is_system: true)],
+    include_directories: [zwwm_ui_inc],
     dependencies: [vw_dep, inotify],
     cpp_args: vw_cpp + ['-DZWWM_UI_SHADER_DIRS="' + zwwm_ui_shader_dir + ':' + meson.current_build_dir() + '"'],
   )

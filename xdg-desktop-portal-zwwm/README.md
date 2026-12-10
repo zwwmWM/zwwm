@@ -21,7 +21,7 @@ built-in dark palette.
   drag a region, click a window or click a screen, then share it or save it
 - Non-interactive requests capture the first output
 - PickColor uses the same overlay to pick a pixel
-- PNG, BMP, TGA, JPEG and PPM output
+- PNG and PPM (sixteen bits a channel from 10-bit outputs) and BMP output
 
 Public screencopy for tools like `grim` is separate from the portal; see also
 `zwwm-screenshot`.
@@ -49,5 +49,4 @@ exists. Changes are announced with `SettingChanged`.
 ## Dependencies
 
 vw, sd-bus (`libsystemd`, or `basu`), `libzwayland-client`, PipeWire, libdrm
-and GBM. Images are written with the vendored `stb_image_write.h` (see
-`zwwm-ui/vendor/README.md`).
+and GBM. Images are encoded by `zwwm-ui` itself.
