@@ -288,7 +288,9 @@ vw::Widget FileBrowser::build_row(vw::Ui& ui, std::size_t index, float width) {
       .color = selected ? theme().selection : vw::rgba(0x00000000),
       .input = {.on_click = [this, index](const vw::ClickEvent& event) { if (event.left()) click(index, false); },
                 .hover = vw::Hover{.color = selected ? theme().selection : theme().raised}}});
-  const vw::Widget glyph = icon(ui, entry.directory ? "folder" : "text-x-generic", 18.0F);
+  std::string extension = fs::path(entry.name).extension().string();
+  if (!extension.empty()) extension.erase(0, 1);
+  const vw::Widget glyph = entry.directory ? folder_glyph(ui, 20.0F) : file_glyph(ui, 20.0F, extension);
   const float detail_width = entry.directory ? 0.0F : 90.0F;
   const vw::Widget name = label(ui, {.text = entry.name, .max_width = width - 60.0F - detail_width});
   std::vector<vw::Widget> cells{glyph, name};
@@ -400,7 +402,7 @@ void FileBrowser::build(vw::Ui& ui) {
         .input = {.on_click = [this, path = place.path](const vw::ClickEvent& event) { if (event.left()) navigate(path); },
                   .hover = vw::Hover{.color = current ? theme().selection : theme().raised}}});
     ui.move(row_background, pad + 6.0F, place_y);
-    const vw::Widget glyph = icon(ui, place.icon, 16.0F);
+    const vw::Widget glyph = place.path == "/" ? monitor_glyph(ui, 18.0F) : folder_glyph(ui, 18.0F);
     const vw::Widget name = label(ui, {.text = place.label, .size = 13.0F, .max_width = sidebar - 50.0F});
     const vw::Widget row = ui.row({glyph, name}, {.gap = 8.0F});
     ui.move(row, pad + 16.0F, place_y + std::round((30.0F - row.height) / 2.0F));

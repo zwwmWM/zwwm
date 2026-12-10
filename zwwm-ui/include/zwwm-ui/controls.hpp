@@ -43,8 +43,16 @@ struct CheckProps {
 };
 vw::Widget checkbox(vw::Ui& ui, const CheckProps& props);
 
-// Themed icon by name; an empty spacer when the theme lacks it.
-vw::Widget icon(vw::Ui& ui, std::string_view name, float size);
+// Themed icon by name; a letter avatar from `fallback` (or the name) when the theme lacks it.
+vw::Widget icon(vw::Ui& ui, std::string_view name, float size, std::string_view fallback = {});
+
+// Icons drawn from shapes in theme colours, independent of the icon theme.
+vw::Widget folder_glyph(vw::Ui& ui, float size);
+// A page with the file's extension on it.
+vw::Widget file_glyph(vw::Ui& ui, float size, std::string_view extension);
+vw::Widget monitor_glyph(vw::Ui& ui, float size);
+// A rounded tile with the first letter of `text`.
+vw::Widget letter_glyph(vw::Ui& ui, float size, std::string_view text);
 
 // A portal "choices" entry: a checkbox without options, else a selector
 // that cycles through them on click.
@@ -56,13 +64,15 @@ struct Choice {
 };
 vw::Widget choice(vw::Ui& ui, Choice& choice);
 
-// A card with a title, wrapped body and buttons on its bottom right.
+// A dialog window's content: title, wrapped body, `content` and `buttons` on the bottom
+// right. They are built inside it, after its background, so they draw on top.
 struct DialogFrame {
   float width = 460.0F;
   std::string title;
   std::string body;
 };
-vw::Widget dialog(vw::Ui& ui, const DialogFrame& frame, std::vector<vw::Widget> content,
-                  std::vector<vw::Widget> buttons);
+using WidgetsBuilder = std::function<std::vector<vw::Widget>(vw::Ui&)>;
+vw::Widget dialog(vw::Ui& ui, const DialogFrame& frame, const WidgetsBuilder& content,
+                  const WidgetsBuilder& buttons);
 
 }  // namespace zwui

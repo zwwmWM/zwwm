@@ -235,53 +235,63 @@ void ScreenCastPortal::show_picker(const std::string& path) {
     }
 
     constexpr float row_width = 452.0F;
-    std::vector<vw::Widget> rows;
-    for (const Source& source : sources) {
-      const bool selected = source.type == current.source_type && source.id == current.source_id;
-      const vw::Widget background = ui.rectangle({
-          .width = row_width, .height = 52.0F, .radius = 18.0F,
-          .color = selected ? zwui::theme().selection : zwui::theme().panel,
-          .input = {.on_click = [this, path, type = source.type, id = source.id](const vw::ClickEvent& event) {
-                      const auto it = sessions_.find(path);
-                      if (!event.left() || it == sessions_.end()) return;
-                      it->second->source_type = type;
-                      it->second->source_id = id;
-                    },
-                    .hover = vw::Hover{.color = selected ? zwui::theme().selection : zwui::theme().raised}}});
-      const vw::Widget glyph = zwui::icon(ui, source.icon, 28.0F);
-      const vw::Widget title = zwui::label(ui, {.text = source.title, .weight = vw::weight::medium,
-                                                .max_width = row_width - 70.0F});
-      const vw::Widget detail = zwui::label(ui, {.text = source.detail, .size = 12.0F, .color = zwui::theme().muted,
-                                                 .max_width = row_width - 70.0F});
-      const vw::Widget text = ui.column({title, detail}, {.gap = 2.0F, .align = vw::Align::start});
-      const vw::Widget inner = ui.row({glyph, text}, {.gap = 12.0F});
-      ui.move(inner, 12.0F, std::round((52.0F - inner.height) / 2.0F));
-      rows.push_back(vw::Widget{.begin = background.begin, .end = inner.end, .width = row_width, .height = 52.0F});
-    }
-    std::vector<vw::Widget> content;
-    if (rows.empty()) {
-      content.push_back(zwui::label(ui, {.text = "Nothing to share.", .color = zwui::theme().muted}));
-    } else {
-      const float height = std::min(330.0F, static_cast<float>(rows.size()) * 58.0F);
-      content.push_back(ui.scrollbox(rows, {.id = "screencast-" + path, .width = row_width, .height = height,
-                                            .gap = 6.0F}));
-    }
-    const bool embedded = (available_cursor_modes() & kEmbeddedCursor) != 0;
-    content.push_back(zwui::checkbox(ui, {.text = "Include mouse cursor",
-                                          .checked = current.cursor_mode == kEmbeddedCursor, .enabled = embedded,
-                                          .on_toggle = [this, path](bool on) {
-                                            const auto it = sessions_.find(path);
-                                            if (it != sessions_.end())
-                                              it->second->cursor_mode = on ? kEmbeddedCursor : kHiddenCursor;
-                                          }}));
-    std::vector<vw::Widget> buttons{
-        zwui::button(ui, {.text = "Cancel", .on_click = [this, path] { close_session(path, false); }}),
-        zwui::button(ui, {.text = "Share", .primary = true, .enabled = !sources.empty(),
-                          .on_click = [this, path] { picked(path); }})};
+    constexpr float row_height = 58.0F;
+    const auto build_content = [&](vw::Ui& ui) {
+      std::vector<vw::Widget> rows;
+      for (const Source& source : sources) {
+        const bool selected = source.type == current.source_type && source.id == current.source_id;
+        const vw::Widget background = ui.rectangle({
+            .width = row_width, .height = row_height, .radius = 20.0F,
+            .color = selected ? zwui::theme().selection : zwui::theme().panel,
+            .input = {.on_click = [this, path, type = source.type, id = source.id](const vw::ClickEvent& event) {
+                        const auto it = sessions_.find(path);
+                        if (!event.left() || it == sessions_.end()) return;
+                        it->second->source_type = type;
+                        it->second->source_id = id;
+                      },
+                      .hover = vw::Hover{.color = selected ? zwui::theme().selection : zwui::theme().raised}}});
+        const vw::Widget glyph = source.type == kMonitor ? zwui::monitor_glyph(ui, 30.0F)
+                                                         : zwui::icon(ui, source.icon, 30.0F, source.detail);
+        const vw::Widget title = zwui::label(ui, {.text = source.title, .weight = vw::weight::medium,
+                                                  .max_width = row_width - 76.0F});
+        const vw::Widget detail = zwui::label(ui, {.text = source.detail, .size = 12.0F, .color = zwui::theme().muted,
+                                                   .max_width = row_width - 76.0F});
+        const vw::Widget text = ui.column({title, detail}, {.gap = 2.0F, .align = vw::Align::start});
+        const vw::Widget inner = ui.row({glyph, text}, {.gap = 14.0F});
+        ui.move(inner, 14.0F, std::round((row_height - inner.height) / 2.0F));
+        rows.push_back(vw::Widget{.begin = background.begin, .end = inner.end, .width = row_width, .height = row_height});
+      }
+      std::vector<vw::Widget> content;
+      if (rows.empty()) {
+        content.push_back(zwui::label(ui, {.text = "Nothing to share.", .color = zwui::theme().muted}));
+      } else {
+        // At most six rows show; more scroll.
+        const float height = std::min(6.0F, static_cast<float>(rows.size())) * (row_height + 6.0F) - 6.0F;
+        content.push_back(ui.scrollbox(rows, {.id = "screencast-" + path, .width = row_width, .height = height,
+                                              .gap = 6.0F, .radius = 20.0F}));
+      }
+      const bool embedded = (available_cursor_modes() & kEmbeddedCursor) != 0;
+      content.push_back(zwui::checkbox(ui, {.text = "Include mouse cursor",
+                                            .checked = current.cursor_mode == kEmbeddedCursor, .enabled = embedded,
+                                            .on_toggle = [this, path](bool on) {
+                                              const auto it = sessions_.find(path);
+                                              if (it != sessions_.end())
+                                                it->second->cursor_mode = on ? kEmbeddedCursor : kHiddenCursor;
+                                            }}));
+      return content;
+    };
+    const bool shareable = !sources.empty();
     const std::string who = current.app_id.empty() ? "An application" : current.app_id;
-    zwui::dialog(ui, {.width = 500.0F, .title = who + " wants to share your screen",
-                      .body = "Choose a monitor or a window to share."},
-                 std::move(content), std::move(buttons));
+    zwui::dialog(
+        ui, {.width = row_width + 48.0F, .title = who + " wants to share your screen",
+             .body = "Choose a monitor or a window to share."},
+        build_content,
+        [this, path, shareable](vw::Ui& ui) {
+          return std::vector<vw::Widget>{
+              zwui::button(ui, {.text = "Cancel", .on_click = [this, path] { close_session(path, false); }}),
+              zwui::button(ui, {.text = "Share", .primary = true, .enabled = shareable,
+                                .on_click = [this, path] { picked(path); }})};
+        });
     ui.keyboard([this, path](const vw::KeyEvent& key) {
       if (key.name == "Escape") { close_session(path, false); return true; }
       if (key.name == "Return") { picked(path); return true; }

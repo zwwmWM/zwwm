@@ -6,6 +6,8 @@
 #include <vw/text.hpp>
 
 #include <algorithm>
+#include <cctype>
+#include <cmath>
 #include <memory>
 
 namespace zwui {
@@ -60,10 +62,74 @@ vw::Widget checkbox(vw::Ui& ui, const CheckProps& props) {
   return ui.row({tick, text}, {.gap = 10.0F, .input = {.on_click = toggle}});
 }
 
-vw::Widget icon(vw::Ui& ui, std::string_view name, float size) {
-  const std::filesystem::path path = vw::resolve_icon(name, static_cast<int>(size));
-  if (path.empty()) return spacer(ui, size, size);
+vw::Widget icon(vw::Ui& ui, std::string_view name, float size, std::string_view fallback) {
+  const std::filesystem::path path = name.empty() ? std::filesystem::path{} : vw::resolve_icon(name, static_cast<int>(size));
+  if (path.empty()) return letter_glyph(ui, size, fallback.empty() ? name : fallback);
   return ui.image({.path = path.string(), .width = size, .height = size, .fit = vw::ImageFit::contain});
+}
+
+namespace {
+
+// Places a built shape at (x, y) inside a size x size box (stack anchors are top-left).
+vw::Widget at(vw::Widget widget, float x, float y) {
+  widget.anchor = vw::anchor::top_left;
+  widget.margin = {static_cast<std::int32_t>(std::lround(y)), 0, 0, static_cast<std::int32_t>(std::lround(x))};
+  return widget;
+}
+
+vw::Color alpha(vw::Color color, float value) {
+  color[3] = value;
+  return color;
+}
+
+}  // namespace
+
+vw::Widget folder_glyph(vw::Ui& ui, float size) {
+  const vw::Widget tab = ui.rectangle({.width = size * 0.42F, .height = size * 0.3F, .radius = size * 0.09F,
+                                       .color = alpha(theme().accent, 0.65F)});
+  const vw::Widget body = ui.rectangle({.width = size, .height = size * 0.66F, .radius = size * 0.14F,
+                                        .color = theme().accent});
+  return ui.stack({at(tab, size * 0.04F, size * 0.14F), at(body, 0.0F, size * 0.26F)},
+                  {.width = size, .height = size, .clip = false});
+}
+
+vw::Widget file_glyph(vw::Ui& ui, float size, std::string_view extension) {
+  const vw::Widget page = ui.rectangle({.width = size * 0.76F, .height = size, .radius = size * 0.16F,
+                                        .color = theme().hover});
+  std::vector<vw::Widget> parts{at(page, size * 0.12F, 0.0F)};
+  std::string text(extension.substr(0, 4));
+  for (char& c : text) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+  if (!text.empty() && size >= 16.0F) {
+    const float font = std::max(6.0F, size * (text.size() > 3 ? 0.2F : 0.24F));
+    const vw::Widget badge = ui.text({.text = text, .font = theme().font, .size = font,
+                                      .weight = vw::weight::bold, .color = theme().accent});
+    parts.push_back(at(badge, (size - badge.width) / 2.0F, size * 0.62F - badge.height / 2.0F));
+  }
+  return ui.stack(parts, {.width = size, .height = size, .clip = false});
+}
+
+vw::Widget monitor_glyph(vw::Ui& ui, float size) {
+  const vw::Widget screen = ui.rectangle({.width = size, .height = size * 0.64F, .radius = size * 0.12F,
+                                          .color = theme().accent});
+  const vw::Widget glass = ui.rectangle({.width = size * 0.84F, .height = size * 0.48F, .radius = size * 0.07F,
+                                         .color = alpha(theme().on_accent, 0.35F)});
+  const vw::Widget stand = ui.rectangle({.width = size * 0.36F, .height = size * 0.1F, .radius = size * 0.05F,
+                                         .color = alpha(theme().accent, 0.7F)});
+  return ui.stack({at(screen, 0.0F, size * 0.08F), at(glass, size * 0.08F, size * 0.16F),
+                   at(stand, size * 0.32F, size * 0.8F)},
+                  {.width = size, .height = size, .clip = false});
+}
+
+vw::Widget letter_glyph(vw::Ui& ui, float size, std::string_view text) {
+  // The last dotted part names an app id ("org.mozilla.firefox" shows F).
+  std::string_view name = text;
+  if (const std::size_t dot = name.rfind('.'); dot != std::string_view::npos && dot + 1 < name.size())
+    name = name.substr(dot + 1);
+  std::string letter = name.empty() ? "?" : std::string(1, static_cast<char>(std::toupper(static_cast<unsigned char>(name.front()))));
+  const vw::Widget tile = ui.rectangle({.width = size, .height = size, .radius = size * 0.3F, .color = theme().selection});
+  const vw::Widget glyph = ui.text({.text = letter, .font = theme().font, .size = size * 0.48F,
+                                    .weight = vw::weight::semibold, .color = theme().text});
+  return ui.stack({tile, glyph}, {.width = size, .height = size, .clip = false});
 }
 
 vw::Widget choice(vw::Ui& ui, Choice& entry) {
@@ -87,29 +153,29 @@ vw::Widget choice(vw::Ui& ui, Choice& entry) {
   return ui.row({name, value}, {.gap = 12.0F});
 }
 
-vw::Widget dialog(vw::Ui& ui, const DialogFrame& frame, std::vector<vw::Widget> content,
-                  std::vector<vw::Widget> buttons) {
-  const float inner = frame.width - 48.0F;
-  const vw::Widget card = ui.rectangle({.width = frame.width, .height = 1.0F, .radius = 28.0F,
-                                        .color = theme().window});
+vw::Widget dialog(vw::Ui& ui, const DialogFrame& frame, const WidgetsBuilder& content,
+                  const WidgetsBuilder& buttons) {
+  constexpr float pad = 24.0F;
+  const float inner = frame.width - 2 * pad;
+  // The window's background; drawn first so everything below sits on it.
+  const vw::Widget card = ui.rectangle({.width = frame.width, .height = 1.0F, .color = theme().window});
   std::vector<vw::Widget> rows;
   if (!frame.title.empty())
-    rows.push_back(label(ui, {.text = frame.title, .size = 17.0F, .weight = vw::weight::semibold,
+    rows.push_back(label(ui, {.text = frame.title, .size = 18.0F, .weight = vw::weight::semibold,
                               .max_width = inner, .max_lines = 2}));
   if (!frame.body.empty())
     rows.push_back(label(ui, {.text = frame.body, .color = theme().muted, .max_width = inner, .max_lines = 0}));
-  for (const vw::Widget& widget : content) rows.push_back(widget);
-  if (!buttons.empty())
-    rows.push_back(ui.row(buttons, {.gap = 10.0F, .width = inner, .justify = vw::Justify::end}));
+  if (content)
+    for (const vw::Widget& widget : content(ui)) rows.push_back(widget);
+  if (buttons) {
+    const std::vector<vw::Widget> row = buttons(ui);
+    if (!row.empty()) rows.push_back(ui.row(row, {.gap = 10.0F, .width = inner, .justify = vw::Justify::end}));
+  }
   if (rows.empty()) rows.push_back(spacer(ui, inner, 1.0F));
-  const vw::Widget body = ui.column(rows, {.gap = 16.0F, .width = inner, .align = vw::Align::start});
-  // The card was drawn first so it sits under the content; stretch it to fit.
-  auto& rectangle = ui.scene().rectangles[card.begin];
-  rectangle.height = body.height + 48.0F;
-  // vw capped the radius to the 1 px it was made with.
-  rectangle.radius = 28.0F;
-  ui.move(body, 24.0F, 24.0F);
-  return vw::Widget{.begin = card.begin, .end = body.end, .width = frame.width, .height = body.height + 48.0F};
+  const vw::Widget body = ui.column(rows, {.gap = 18.0F, .width = inner, .align = vw::Align::start});
+  ui.scene().rectangles[card.begin].height = body.height + 2 * pad;
+  ui.move(body, pad, pad);
+  return vw::Widget{.begin = card.begin, .end = body.end, .width = frame.width, .height = body.height + 2 * pad};
 }
 
 }  // namespace zwui
