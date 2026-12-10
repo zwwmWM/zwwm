@@ -6,10 +6,10 @@ pkgdesc="Wayland compositor with tiling and endless-canvas layouts"
 arch=('x86_64' 'aarch64')
 url="https://github.com/zwwmWM/zwwm"
 license=('BSD-3-Clause')
-depends=(vulkan-icd-loader glslang libdrm mesa libpng libxkbcommon libxcb libxcursor pipewire
+depends=(vw vulkan-icd-loader glslang libdrm mesa libpng libxkbcommon libxcb libxcursor pipewire
          seatd libinput fontconfig freetype2 systemd-libs xorg-xwayland
          xdg-desktop-portal)
-optdepends=('xdg-desktop-portal-gtk: file chooser and settings portals')
+optdepends=('xdg-desktop-portal-gtk: the portals zwwm does not provide')
 backup=($(cd "$ZWWM_STAGE" && find etc -type f | sort))
 options=('!strip' '!debug')
 

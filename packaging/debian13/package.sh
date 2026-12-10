@@ -11,12 +11,15 @@ elf=()
 while IFS= read -r file; do
   [[ $(head -c 4 "$file" | tr -d '\0') == $'\x7fELF' ]] && elf+=("$file")
 done < <(find stage -type f)
-shlibs=$(dpkg-shlibdeps -O --ignore-missing-info "${elf[@]}" | sed -n 's/^shlibs:Depends=//p')
+# libvw comes from the vw package built alongside, not from the system.
+vw_libdir=$(dirname "$(find "$VW_STAGE" -name 'libvw.so.*' -type f | head -1)")
+shlibs=$(dpkg-shlibdeps -O --ignore-missing-info -l"$vw_libdir" "${elf[@]}" | sed -n 's/^shlibs:Depends=//p')
 
 control=$(<"$ZWWM_RECIPE/control.in")
 control=${control//@VERSION@/$version}
 control=${control//@ARCH@/$arch}
 control=${control//@SHLIBS@/$shlibs}
+control=${control//@VW_VERSION@/${VW_VERSION}+git${VW_DATE}.${VW_REV}}
 printf '%s\n' "$control" >"$ZWWM_STAGE/DEBIAN/control"
 (cd "$ZWWM_STAGE" && find etc -type f | sort | sed 's|^|/|') >"$ZWWM_STAGE/DEBIAN/conffiles"
 dpkg-deb --root-owner-group --build "$ZWWM_STAGE" "$ZWWM_OUT/zwwm_${version}_${arch}.deb"

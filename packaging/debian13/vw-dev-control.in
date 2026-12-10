@@ -1,0 +1,12 @@
+Package: vw-dev
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: zwwmWM <zwwmWM@users.noreply.github.com>
+Section: libdevel
+Priority: optional
+Homepage: https://github.com/binarylinuxx/vw
+Depends: vw (= @VERSION@), nlohmann-json3-dev, @SHLIBS@
+Recommends: glslc
+Description: C++23 Wayland widget library with its own Vulkan renderer (development files)
+ Headers, the CMake package (find_package(vw)) and vw-shaderc, for building
+ programs on vw.
