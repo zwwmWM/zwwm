@@ -405,14 +405,21 @@ if vw_dep.found()
   vw_cpp = strict_cpp + ['-Wno-missing-designated-field-initializers']
   zwwm_ui_inc = include_directories('zwwm-ui/include')
   # The selection overlay's GPU frame, compiled to vw's .vws format.
-  vw_prefix = vw_dep.get_variable(cmake: 'PACKAGE_PREFIX_DIR')
-  vw_shaderc = find_program('vw-shaderc', dirs: [vw_prefix / 'bin'])
+  # vw-shaderc and <vw/shader.glsl> from a vw that is only staged (packaging/build.sh passes
+  # its prefix as cmake_prefix_path); an installed vw is found on PATH and knows its headers.
+  vw_shaderc_dirs = []
+  vw_shaderc_args = []
+  foreach root : get_option('cmake_prefix_path')
+    vw_shaderc_dirs += root / 'bin'
+    vw_shaderc_args += ['-I', root / 'include']
+  endforeach
+  vw_shaderc = find_program('vw-shaderc', dirs: vw_shaderc_dirs)
   zwwm_ui_shader_dir = get_option('prefix') / get_option('datadir') / 'zwwm-ui'
   custom_target(
     'zwwm-ui-selection-shader',
     input: 'zwwm-ui/shaders/selection.comp',
     output: 'selection.vws',
-    command: [vw_shaderc, '-I', vw_prefix / 'include', '@INPUT@', '-o', '@OUTPUT@'],
+    command: [vw_shaderc, vw_shaderc_args, '@INPUT@', '-o', '@OUTPUT@'],
     build_by_default: true,
     install: true,
     install_dir: get_option('datadir') / 'zwwm-ui',
