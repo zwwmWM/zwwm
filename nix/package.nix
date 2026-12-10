@@ -18,6 +18,7 @@
 , libinput
 , libpng
 , libxkbcommon
+, libX11
 , libXau
 , libXcursor
 , libXdmcp
@@ -85,7 +86,9 @@ stdenv.mkDerivation {
     systemdLibs
     vw
     xdg-desktop-portal
-    # Qt used to bring these in: xcursor.pc needs xproto, xcb.pc needs xau and xdmcp.
+    # Qt used to bring these in: Xcursor.h includes Xlib.h, xcursor.pc needs xproto,
+    # xcb.pc needs xau and xdmcp.
+    libX11
     xorgproto
   ] ++ lib.optionals xwaylandSupport [ libxcb libXau libXdmcp ];
 
