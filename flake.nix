@@ -103,8 +103,11 @@
               libpng
               libxkbcommon
               libXcursor
+              xorgproto
               wayland
               libxcb
+              libXau
+              libXdmcp
               pipewire
               pipewire.dev
               seatd
