@@ -39,7 +39,7 @@ void dim_except(vw::Ui& ui, float width, float height, std::optional<Rect> hole,
   band(0, y, x, h);
   band(x + w, y, width - x - w, h);
   ui.move(ui.rectangle({.width = w, .height = h, .radius = 2.0F, .color = vw::rgba(0x00000000),
-                        .border_width = 2.0F, .border_color = theme::accent}), x, y);
+                        .border_width = 2.0F, .border_color = theme().accent}), x, y);
 }
 
 Rect normalized(double ax, double ay, double bx, double by, float width, float height) {
@@ -106,8 +106,8 @@ void Selection::finish_output(const vw::Output& output) {
 }
 
 void Selection::build_toolbar(vw::Ui& ui, float width) {
-  const vw::Widget panel = ui.rectangle({.width = 1.0F, .height = 1.0F, .radius = 14.0F, .color = theme::window,
-                                         .border_width = 1.0F, .border_color = theme::border});
+  const vw::Widget panel = ui.rectangle({.width = 1.0F, .height = 1.0F, .radius = 14.0F, .color = theme().window,
+                                         .border_width = 1.0F, .border_color = theme().border});
   std::vector<vw::Widget> buttons;
   if (options_.modes.size() > 1)
     for (const SelectMode mode : options_.modes)
@@ -116,7 +116,7 @@ void Selection::build_toolbar(vw::Ui& ui, float width) {
   buttons.push_back(button(ui, {.text = "Cancel", .min_width = 76.0F, .on_click = [this] { cancel(); }}));
   std::vector<vw::Widget> rows;
   if (!options_.prompt.empty())
-    rows.push_back(label(ui, {.text = options_.prompt, .color = theme::muted, .max_width = 520.0F}));
+    rows.push_back(label(ui, {.text = options_.prompt, .color = theme().muted, .max_width = 520.0F}));
   rows.push_back(ui.row(buttons, {.gap = 8.0F}));
   const vw::Widget content = ui.column(rows, {.gap = 10.0F});
   auto& background = ui.scene().rectangles[panel.begin];
@@ -156,7 +156,7 @@ void Selection::build(vw::Ui& ui, const vw::Output& output) {
   switch (mode_) {
     case SelectMode::region:
       if (dragging_ && drag_output_ == name)
-        dim_except(ui, width, height, normalized(start_x_, start_y_, end_x_, end_y_, width, height), theme::scrim);
+        dim_except(ui, width, height, normalized(start_x_, start_y_, end_x_, end_y_, width, height), theme().scrim);
       else
         dim_except(ui, width, height, std::nullopt, vw::rgba(0x00000050));
       break;
@@ -165,12 +165,12 @@ void Selection::build(vw::Ui& ui, const vw::Output& output) {
       if (hovered_output_ == name)
         for (const WindowBox& window : here)
           if (window.id == hovered_) hole = window.rect;
-      dim_except(ui, width, height, hole, theme::scrim);
+      dim_except(ui, width, height, hole, theme().scrim);
       break;
     }
     case SelectMode::output:
       ui.rectangle({.width = width, .height = height, .color = vw::rgba(0x00000000), .border_width = 4.0F,
-                    .border_color = theme::accent});
+                    .border_color = theme().accent});
       break;
     case SelectMode::color: break;
   }
@@ -178,7 +178,7 @@ void Selection::build(vw::Ui& ui, const vw::Output& output) {
   if (mode_ == SelectMode::region && dragging_ && drag_output_ == name) {
     const Rect area = normalized(start_x_, start_y_, end_x_, end_y_, width, height);
     const vw::Widget size = label(ui, {.text = std::to_string(area.width) + " × " + std::to_string(area.height),
-                                       .size = 12.0F, .color = theme::text});
+                                       .size = 12.0F, .color = theme().text});
     ui.move(size, static_cast<float>(area.x), std::max(0.0F, static_cast<float>(area.y) - size.height - 6.0F));
   }
 

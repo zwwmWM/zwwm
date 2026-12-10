@@ -240,19 +240,19 @@ void ScreenCastPortal::show_picker(const std::string& path) {
       const bool selected = source.type == current.source_type && source.id == current.source_id;
       const vw::Widget background = ui.rectangle({
           .width = row_width, .height = 52.0F, .radius = 8.0F,
-          .color = selected ? zwui::theme::selection : zwui::theme::panel,
-          .border_width = selected ? 1.0F : 0.0F, .border_color = zwui::theme::accent,
+          .color = selected ? zwui::theme().selection : zwui::theme().panel,
+          .border_width = selected ? 1.0F : 0.0F, .border_color = zwui::theme().accent,
           .input = {.on_click = [this, path, type = source.type, id = source.id](const vw::ClickEvent& event) {
                       const auto it = sessions_.find(path);
                       if (!event.left() || it == sessions_.end()) return;
                       it->second->source_type = type;
                       it->second->source_id = id;
                     },
-                    .hover = vw::Hover{.color = selected ? zwui::theme::selection : zwui::theme::raised}}});
+                    .hover = vw::Hover{.color = selected ? zwui::theme().selection : zwui::theme().raised}}});
       const vw::Widget glyph = zwui::icon(ui, source.icon, 28.0F);
       const vw::Widget title = zwui::label(ui, {.text = source.title, .weight = vw::weight::medium,
                                                 .max_width = row_width - 70.0F});
-      const vw::Widget detail = zwui::label(ui, {.text = source.detail, .size = 12.0F, .color = zwui::theme::muted,
+      const vw::Widget detail = zwui::label(ui, {.text = source.detail, .size = 12.0F, .color = zwui::theme().muted,
                                                  .max_width = row_width - 70.0F});
       const vw::Widget text = ui.column({title, detail}, {.gap = 2.0F, .align = vw::Align::start});
       const vw::Widget inner = ui.row({glyph, text}, {.gap = 12.0F});
@@ -261,7 +261,7 @@ void ScreenCastPortal::show_picker(const std::string& path) {
     }
     std::vector<vw::Widget> content;
     if (rows.empty()) {
-      content.push_back(zwui::label(ui, {.text = "Nothing to share.", .color = zwui::theme::muted}));
+      content.push_back(zwui::label(ui, {.text = "Nothing to share.", .color = zwui::theme().muted}));
     } else {
       const float height = std::min(330.0F, static_cast<float>(rows.size()) * 58.0F);
       content.push_back(ui.scrollbox(rows, {.id = "screencast-" + path, .width = row_width, .height = height,

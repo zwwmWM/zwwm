@@ -10,6 +10,7 @@
 #include "settings_portal.hpp"
 
 #include <zwwm-ui/selection.hpp>
+#include <zwwm-ui/theme.hpp>
 
 #include <vw/app.hpp>
 
@@ -135,6 +136,12 @@ int main(int argc, char** argv) {
     app.on_event(bus.fd(), [&bus] { return bus.drain(); });
     app.on_event(capture.fd(), [&capture] { return capture.drain(); });
     app.on_event(capture.capability_fd(), [&capture] { return capture.drain_capability(); });
+    // blxshell regenerated its scheme or changed mode: redraw and tell applications.
+    app.on_event(zwui::theme_event_fd(), [&settings] {
+      const bool changed = zwui::drain_theme_events();
+      if (changed) settings.theme_changed();
+      return changed;
+    });
     dialogs.install(app);
     app.per_output([&selection](vw::Ui& ui, const vw::Output& output) { selection.build(ui, output); });
 
