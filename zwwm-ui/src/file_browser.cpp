@@ -285,9 +285,9 @@ vw::Widget FileBrowser::build_row(vw::Ui& ui, std::size_t index, float width) {
   const bool selected = selected_.contains(index);
   const vw::Widget background = ui.rectangle({
       .width = width, .height = 30.0F, .radius = 6.0F,
-      .color = selected ? theme::selection : vw::rgba(0x00000000),
+      .color = selected ? theme().selection : vw::rgba(0x00000000),
       .input = {.on_click = [this, index](const vw::ClickEvent& event) { if (event.left()) click(index, false); },
-                .hover = vw::Hover{.color = selected ? theme::selection : theme::raised}}});
+                .hover = vw::Hover{.color = selected ? theme().selection : theme().raised}}});
   const vw::Widget glyph = icon(ui, entry.directory ? "folder" : "text-x-generic", 18.0F);
   const float detail_width = entry.directory ? 0.0F : 90.0F;
   const vw::Widget name = label(ui, {.text = entry.name, .max_width = width - 60.0F - detail_width});
@@ -296,7 +296,7 @@ vw::Widget FileBrowser::build_row(vw::Ui& ui, std::size_t index, float width) {
   ui.move(left, 10.0F, std::round((30.0F - left.height) / 2.0F));
   std::size_t end = left.end;
   if (!entry.directory) {
-    const vw::Widget size = label(ui, {.text = human_size(entry.size), .size = 12.0F, .color = theme::muted});
+    const vw::Widget size = label(ui, {.text = human_size(entry.size), .size = 12.0F, .color = theme().muted});
     ui.move(size, width - size.width - 12.0F, std::round((30.0F - size.height) / 2.0F));
     end = size.end;
   }
@@ -312,7 +312,7 @@ void FileBrowser::build(vw::Ui& ui) {
   constexpr float pad = 16.0F;
   const bool save = request_.mode == FileRequest::Mode::save;
 
-  ui.rectangle({.width = width, .height = height, .color = theme::window});
+  ui.rectangle({.width = width, .height = height, .color = theme().window});
 
   // Top bar: parent, home, location, hidden files.
   float x = pad;
@@ -327,8 +327,8 @@ void FileBrowser::build(vw::Ui& ui) {
   const float location_width = width - x - pad - 120.0F;
   place_at(ui.text_field({.id = "location-" + id, .value = folder_.string(), .placeholder = "Type a path",
                           .width = location_width, .height = 34.0F, .radius = 8.0F,
-                          .color = theme::panel, .border_color = theme::border, .focus_color = theme::accent,
-                          .text_color = theme::text, .placeholder_color = theme::muted, .font = theme::font,
+                          .color = theme().panel, .border_color = theme().border, .focus_color = theme().accent,
+                          .text_color = theme().text, .placeholder_color = theme().muted, .font = theme().font,
                           .on_submit = [this](const std::string& text) { submit_location(text); }}),
            pad);
   place_at(button(ui, {.text = show_hidden_ ? "Hide hidden" : "Show hidden", .min_width = 112.0F,
@@ -364,12 +364,12 @@ void FileBrowser::build(vw::Ui& ui) {
     bottom -= widget.height + 8.0F;
   }
   if (save) {
-    const vw::Widget caption = label(ui, {.text = "Name", .color = theme::muted});
+    const vw::Widget caption = label(ui, {.text = "Name", .color = theme().muted});
     const vw::Widget field = ui.text_field({.id = "name-" + id, .value = name_, .placeholder = "File name",
                                             .width = width - 2 * pad - caption.width - 12.0F, .height = 34.0F,
-                                            .radius = 8.0F, .color = theme::panel, .border_color = theme::border,
-                                            .focus_color = theme::accent, .text_color = theme::text,
-                                            .placeholder_color = theme::muted, .font = theme::font,
+                                            .radius = 8.0F, .color = theme().panel, .border_color = theme().border,
+                                            .focus_color = theme().accent, .text_color = theme().text,
+                                            .placeholder_color = theme().muted, .font = theme().font,
                                             .autofocus = true,
                                             .on_change = [this](const std::string& text) { name_ = text; confirm_.reset(); },
                                             .on_submit = [this](const std::string& text) { name_ = text; accept(); }});
@@ -380,7 +380,7 @@ void FileBrowser::build(vw::Ui& ui) {
   std::string status = error_;
   if (confirm_) status = "“" + confirm_->filename().string() + "” already exists. Replace it?";
   if (!status.empty()) {
-    const vw::Widget message = label(ui, {.text = status, .color = confirm_ ? theme::text : theme::danger,
+    const vw::Widget message = label(ui, {.text = status, .color = confirm_ ? theme().text : theme().danger,
                                           .max_width = width - 2 * pad});
     ui.move(message, pad, bottom - message.height);
     bottom -= message.height + 10.0F;
@@ -390,15 +390,15 @@ void FileBrowser::build(vw::Ui& ui) {
   const float top = pad + 34.0F + 12.0F;
   const float body = std::max(80.0F, bottom - top);
   constexpr float sidebar = 170.0F;
-  ui.move(ui.rectangle({.width = sidebar, .height = body, .radius = theme::radius, .color = theme::panel}), pad, top);
+  ui.move(ui.rectangle({.width = sidebar, .height = body, .radius = theme().radius, .color = theme().panel}), pad, top);
   float place_y = top + 8.0F;
   for (const Place& place : places()) {
     const bool current = folder_ == place.path;
     const vw::Widget row_background = ui.rectangle({
         .width = sidebar - 12.0F, .height = 30.0F, .radius = 6.0F,
-        .color = current ? theme::selection : vw::rgba(0x00000000),
+        .color = current ? theme().selection : vw::rgba(0x00000000),
         .input = {.on_click = [this, path = place.path](const vw::ClickEvent& event) { if (event.left()) navigate(path); },
-                  .hover = vw::Hover{.color = current ? theme::selection : theme::raised}}});
+                  .hover = vw::Hover{.color = current ? theme().selection : theme().raised}}});
     ui.move(row_background, pad + 6.0F, place_y);
     const vw::Widget glyph = icon(ui, place.icon, 16.0F);
     const vw::Widget name = label(ui, {.text = place.label, .size = 13.0F, .max_width = sidebar - 50.0F});
@@ -410,10 +410,10 @@ void FileBrowser::build(vw::Ui& ui) {
 
   const float list_x = pad + sidebar + 12.0F;
   const float list_width = width - list_x - pad;
-  ui.move(ui.rectangle({.width = list_width, .height = body, .radius = theme::radius, .color = theme::panel}), list_x, top);
+  ui.move(ui.rectangle({.width = list_width, .height = body, .radius = theme().radius, .color = theme().panel}), list_x, top);
   if (entries_.empty()) {
     const vw::Widget empty = label(ui, {.text = error_.empty() ? "This folder is empty" : "Cannot open this folder",
-                                        .color = theme::muted});
+                                        .color = theme().muted});
     ui.move(empty, list_x + (list_width - empty.width) / 2.0F, top + (body - empty.height) / 2.0F);
   } else {
     const vw::Widget list = ui.listview({.id = "files-" + id, .width = list_width - 12.0F, .height = body - 12.0F,
