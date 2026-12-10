@@ -18,7 +18,45 @@
     },
     "root": {
       "inputs": {
-        "nixpkgs": "nixpkgs"
+        "nixpkgs": "nixpkgs",
+        "vw": "vw"
+      }
+    },
+    "vw": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ],
+        "zwwm": "zwwm"
+      },
+      "locked": {
+        "lastModified": 1796311654,
+        "narHash": "sha256-zotjZ2kSDIMu7HRTsPt9WbUe7DZdz7G9cAlN61Kzdkg=",
+        "owner": "binarylinuxx",
+        "repo": "vw",
+        "rev": "93595d089efad2bbc5ce111efbfa7b9d43ea12a3",
+        "type": "github"
+      },
+      "original": {
+        "owner": "binarylinuxx",
+        "repo": "vw",
+        "type": "github"
+      }
+    },
+    "zwwm": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796305492,
+        "narHash": "sha256-wgOdyLgCgHLiQms59fj8HAWTbVBq3VFGky8zCcdMiHI=",
+        "owner": "zwwmWM",
+        "repo": "zwwm",
+        "rev": "b119f376134ccc8ed5d21323126f3280724ac6cf",
+        "type": "github"
+      },
+      "original": {
+        "owner": "zwwmWM",
+        "repo": "zwwm",
+        "type": "github"
       }
     }
   },
