@@ -71,6 +71,7 @@ class Selection {
   void finish_region(const vw::Output& output);
   void finish_output(const vw::Output& output);
   void build_toolbar(vw::Ui& ui, float width);
+  void build_loupe(vw::Ui& ui, const vw::Output& output, float width, float height);
 
   bool active_ = false;
   std::vector<ScreenFrame> frames_;
@@ -84,6 +85,16 @@ class Selection {
   bool dragging_ = false;
   std::uint64_t hovered_ = 0;
   std::string hovered_output_;
+  // Colour mode: where the pointer is, and the loupe's magnified pixels,
+  // remade when the pixel under the pointer changes.
+  std::string pointer_output_;
+  double pointer_x_ = 0, pointer_y_ = 0;
+  struct Loupe {
+    std::string output;
+    long x = -1, y = -1;
+    std::uint32_t size = 0;
+    vw::Bitmap image;
+  } loupe_;
 };
 
 }  // namespace zwui
