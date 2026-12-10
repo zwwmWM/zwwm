@@ -44,7 +44,8 @@ class VulkanRenderer {
   // Exact import set for linux-dmabuf advertisement.
   [[nodiscard]] std::vector<std::pair<std::uint32_t, std::uint64_t>> dmabuf_formats() const;
   [[nodiscard]] TextureRef snapshot(const TextureRef& source);
-  [[nodiscard]] TextureRef create_target(Size size);
+  // ten_bit: A2B10G10R10 (XBGR2101010 words on readback) instead of B8G8R8A8, for 10-bit outputs.
+  [[nodiscard]] TextureRef create_target(Size size, bool ten_bit = false);
 
   // render() and copy() outside begin()/submit() submit immediately.
   [[nodiscard]] bool begin();
@@ -54,7 +55,8 @@ class VulkanRenderer {
   [[nodiscard]] bool copy(const TextureRef& source, const TextureRef& target);
   [[nodiscard]] bool submit(bool wait = false);
 
-  // Renders an isolated frame into top-down XRGB8888 CPU storage.
+  // Renders an isolated frame into top-down XRGB8888 CPU storage. read_pixels gives the
+  // texture's own 32-bit words: XRGB8888, or XBGR2101010 for a ten_bit target.
   [[nodiscard]] bool render_pixels(const FramePlan& frame, Size target_size, std::vector<std::uint32_t>* pixels);
   [[nodiscard]] bool read_pixels(const TextureRef& texture, std::vector<std::uint32_t>* pixels);
   [[nodiscard]] FramePlan build_frame(const Scene& scene, const DamageRegion& damage) const;

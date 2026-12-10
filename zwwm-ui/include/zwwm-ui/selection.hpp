@@ -40,7 +40,8 @@ struct SelectionResult {
   // Logical, output-local; the whole output for SelectMode::output.
   Rect area;
   std::uint64_t window = 0;
-  // Region and output: the frozen pixels inside `area`.
+  // The frozen pixels inside `area`; for a window, decorations included, a
+  // stand-in when capturing the window itself fails.
   vw::Bitmap pixels;
   std::array<double, 3> color{};
 };
@@ -67,6 +68,8 @@ class Selection {
 
  private:
   const ScreenFrame* frame(const std::string& output) const;
+  // The frozen pixels of a logical, output-local area.
+  vw::Bitmap frozen(const std::string& output, Rect area) const;
   void finish(std::optional<SelectionResult> result);
   void finish_region(const vw::Output& output);
   void finish_output(const vw::Output& output);

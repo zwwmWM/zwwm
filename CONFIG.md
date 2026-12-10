@@ -628,7 +628,9 @@ entries take precedence over short-name entries. Monitors are arranged
 horizontally in connector-name order; `outputs` changes their settings, not
 their placement. Scale and transform apply on live reload; mode and bit-depth
 changes require restarting zwwm. The DRM scanout bit depth is shared by outputs
-on the same graphics card.
+on the same graphics card. A 10-bit output is also composed at 10 bits, and its
+captures keep them: screencopy offers `XBGR2101010` beside `XRGB8888`, and
+`zwwm-screenshot` and the portal save 16-bit PNGs.
 
 | Field | Default | Range or values |
 |---|---:|---|

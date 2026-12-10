@@ -140,6 +140,7 @@ struct CaptureClient::Impl {
     if (ready && owned->mapping != nullptr) {
       const bool invert = (owned->flags & protocol::ZWWM_SCREENCOPY_FRAME_V1_FLAGS_Y_INVERT) != 0;
       image.width = owned->width;
+      image.ten_bit = owned->format == protocol::WL_SHM_FORMAT_XBGR2101010;
       image.height = owned->height;
       image.seconds = seconds;
       image.nanoseconds = nanoseconds;
@@ -207,7 +208,8 @@ struct FrameHandler {
               std::uint32_t height, std::uint32_t stride) const {
     auto* frame = proxy.data<CaptureClient::Impl::Frame>();
     if (frame == nullptr) return;
-    if (frame->copySent || format != protocol::WL_SHM_FORMAT_XRGB8888 || width == 0 || height == 0 ||
+    const bool known = format == protocol::WL_SHM_FORMAT_XRGB8888 || format == protocol::WL_SHM_FORMAT_XBGR2101010;
+    if (frame->copySent || !known || width == 0 || height == 0 ||
         width > static_cast<std::uint32_t>(INT32_MAX / 4) || stride != width * 4U ||
         height > SIZE_MAX / stride || static_cast<std::size_t>(stride) * height > INT32_MAX) {
       frame->owner->finishFrame(frame, false);

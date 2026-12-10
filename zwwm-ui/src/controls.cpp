@@ -106,6 +106,8 @@ vw::Widget dialog(vw::Ui& ui, const DialogFrame& frame, std::vector<vw::Widget> 
   // The card was drawn first so it sits under the content; stretch it to fit.
   auto& rectangle = ui.scene().rectangles[card.begin];
   rectangle.height = body.height + 48.0F;
+  // vw capped the radius to the 1 px it was made with.
+  rectangle.radius = 28.0F;
   ui.move(body, 24.0F, 24.0F);
   return vw::Widget{.begin = card.begin, .end = body.end, .width = frame.width, .height = body.height + 48.0F};
 }

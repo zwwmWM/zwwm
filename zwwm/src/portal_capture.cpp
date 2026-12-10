@@ -151,7 +151,7 @@ struct PortalCapture::Impl {
     if (frame == nullptr || frame->copied || frame->terminal) { resource->post_error(protocol::ZWWM_SCREENCOPY_FRAME_V1_ERROR_ALREADY_USED, "frame copy already requested or terminal"); return; }
     frame->copied = true;
     if (!frame->owner->copy(buffer, frame->capture, frame->x, frame->y, frame->width, frame->height)) {
-      resource->post_error(protocol::ZWWM_SCREENCOPY_FRAME_V1_ERROR_INVALID_BUFFER, "buffer must be matching XRGB8888 wl_shm storage"); return;
+      resource->post_error(protocol::ZWWM_SCREENCOPY_FRAME_V1_ERROR_INVALID_BUFFER, "buffer must be matching wl_shm storage in the announced format"); return;
     }
     timespec now{};
     if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) {
@@ -211,7 +211,10 @@ if ((overlay_cursor && !self->embedded_cursor) || !self->capture(frame->capture,
       return;
     }
     if (frame->width == 0 || frame->height == 0) { frame->terminal = true; protocol::zwwm_screencopy_frame_v1_send_failed(*resource, protocol::ZWWM_SCREENCOPY_FRAME_V1_FAILURE_UNAVAILABLE); return; }
-    protocol::zwwm_screencopy_frame_v1_send_buffer(*resource, protocol::WL_SHM_FORMAT_XRGB8888, frame->width, frame->height, frame->width * 4U);
+    // One format: the output's own, 10-bit outputs in XBGR2101010.
+    protocol::zwwm_screencopy_frame_v1_send_buffer(*resource,
+        frame->capture.ten_bit ? protocol::WL_SHM_FORMAT_XBGR2101010 : protocol::WL_SHM_FORMAT_XRGB8888,
+        frame->width, frame->height, frame->width * 4U);
     protocol::zwwm_screencopy_frame_v1_send_flags(*resource, 0);
   }
   static void canonical_frame_copy(zwayland::server::Client*, zwayland::server::Resource* resource, zwayland::server::Resource* buffer, bool with_damage = false) {
@@ -222,7 +225,7 @@ if ((overlay_cursor && !self->embedded_cursor) || !self->capture(frame->capture,
     }
     frame->copied = true;
     if (!frame->owner->copy(buffer, frame->capture, frame->x, frame->y, frame->width, frame->height)) {
-      resource->post_error(protocol::ZWLR_SCREENCOPY_FRAME_V1_ERROR_INVALID_BUFFER, "buffer must be matching XRGB8888 wl_shm storage");
+      resource->post_error(protocol::ZWLR_SCREENCOPY_FRAME_V1_ERROR_INVALID_BUFFER, "buffer must be matching wl_shm storage in an announced format");
       return;
     }
     timespec now{};
@@ -285,6 +288,11 @@ if (!self->capture(frame->capture, cursor != 0, 0) || frame->capture.width == 0 
       protocol::zwlr_screencopy_frame_v1_send_failed(*resource);
       return;
     }
+    // 10-bit outputs offer XBGR2101010 too; clients that take XRGB8888 get it converted.
+    // Before version 3 there is no buffer_done, so only one format is announced.
+    if (frame->capture.ten_bit && resource->version >= 3)
+      protocol::zwlr_screencopy_frame_v1_send_buffer(*resource, protocol::WL_SHM_FORMAT_XBGR2101010, frame->width,
+                                                     frame->height, frame->width * 4U);
     protocol::zwlr_screencopy_frame_v1_send_buffer(*resource, protocol::WL_SHM_FORMAT_XRGB8888, frame->width, frame->height, frame->width * 4U);
     if (resource->version >= 3) protocol::zwlr_screencopy_frame_v1_send_buffer_done(*resource);
   }

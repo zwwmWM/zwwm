@@ -10,12 +10,15 @@
 #include <unordered_map>
 #include <vector>
 
-// Routes CaptureClient results to per-request callbacks.
+class Loop;
+
+// Routes CaptureClient results to per-request callbacks. Window captures are
+// retried: zwwm draws a window for capture only once it is asked for.
 class Captures {
  public:
   using Done = std::function<void(std::optional<CaptureFrame>)>;
 
-  explicit Captures(CaptureClient& client);
+  Captures(CaptureClient& client, Loop& loop);
 
   CaptureClient& client() { return client_; }
   // 0 when the request could not be made; done is not called then.
@@ -28,11 +31,23 @@ class Captures {
   std::vector<zwui::WindowBox> windows() const;
 
  private:
+  struct Pending {
+    Done done;
+    // Non-zero for a window capture, which is retried.
+    std::uint64_t toplevel = 0;
+    bool cursor = false;
+    int attempts = 0;
+    std::uint64_t timer = 0;
+  };
   void finish(std::uint64_t id, std::optional<CaptureFrame> frame);
 
   CaptureClient& client_;
-  std::unordered_map<std::uint64_t, Done> pending_;
+  Loop& loop_;
+  std::unordered_map<std::uint64_t, Pending> pending_;
   std::uint64_t next_ = 1;
 };
 
+// At the frame's depth: sixteen bits a channel from a 10-bit output.
 vw::Bitmap to_bitmap(const CaptureFrame& frame);
+// XRGB8888 words, for consumers that only take eight bits (PipeWire's BGRx).
+std::vector<std::uint32_t> to_xrgb8888(const CaptureFrame& frame);

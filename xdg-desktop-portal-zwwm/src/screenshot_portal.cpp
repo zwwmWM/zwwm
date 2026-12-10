@@ -25,8 +25,7 @@ const sd_bus_vtable screenshot_vtable[] = {
 };
 
 std::vector<zwui::FileFilter> image_filters() {
-  return {{"PNG image", {"*.png"}, {}}, {"JPEG image", {"*.jpg", "*.jpeg"}, {}},
-          {"Bitmap image", {"*.bmp"}, {}}, {"TGA image", {"*.tga"}, {}}, {"PPM image", {"*.ppm"}, {}}};
+  return {{"PNG image", {"*.png"}, {}}, {"PPM image", {"*.ppm"}, {}}, {"Bitmap image", {"*.bmp"}, {}}};
 }
 
 }  // namespace
@@ -145,15 +144,20 @@ void ScreenshotPortal::selected(std::uint64_t id, std::optional<zwui::SelectionR
                                }}});
     }
     case zwui::SelectMode::window:
+      // The frozen screen stands in if the window cannot be captured.
+      current->image = std::move(result->pixels);
       current->capture = captures_.toplevel(result->window, false, [this, id](std::optional<CaptureFrame> frame) {
         Pending* waiting = find(id);
         if (waiting == nullptr) return;
         waiting->capture = 0;
-        if (!frame) return complete(id, 2);
-        waiting->image = to_bitmap(*frame);
+        if (frame) waiting->image = to_bitmap(*frame);
+        if (waiting->image.empty()) return complete(id, 2);
         confirm(id);
       });
-      if (current->capture == 0) complete(id, 2);
+      if (current->capture == 0) {
+        if (current->image.empty()) return complete(id, 2);
+        confirm(id);
+      }
       return;
     case zwui::SelectMode::region:
     case zwui::SelectMode::output:

@@ -130,17 +130,22 @@ void Selection::finish(std::optional<SelectionResult> result) {
   if (done) done(std::move(result));
 }
 
+vw::Bitmap Selection::frozen(const std::string& output, Rect area) const {
+  const ScreenFrame* shot = frame(output);
+  const std::optional<vw::Output> info = vw::output(output);
+  if (shot == nullptr || !info || info->width == 0 || info->height == 0) return {};
+  const double sx = shot->image.width / static_cast<double>(info->width);
+  const double sy = shot->image.height / static_cast<double>(info->height);
+  return crop(shot->image, {static_cast<int>(std::floor(area.x * sx)), static_cast<int>(std::floor(area.y * sy)),
+                            static_cast<int>(std::ceil(area.width * sx)), static_cast<int>(std::ceil(area.height * sy))});
+}
+
 void Selection::finish_region(const vw::Output& output) {
   const auto width = static_cast<float>(output.width), height = static_cast<float>(output.height);
   const Rect area = normalized(start_x_, start_y_, end_x_, end_y_, width, height);
-  const ScreenFrame* shot = frame(output.name);
-  if (area.width < 2 || area.height < 2 || shot == nullptr || width <= 0 || height <= 0) return;
-  const double sx = shot->image.width / static_cast<double>(width);
-  const double sy = shot->image.height / static_cast<double>(height);
-  const Rect pixels{static_cast<int>(std::floor(area.x * sx)), static_cast<int>(std::floor(area.y * sy)),
-                    static_cast<int>(std::ceil(area.width * sx)), static_cast<int>(std::ceil(area.height * sy))};
+  if (area.width < 2 || area.height < 2 || frame(output.name) == nullptr || width <= 0 || height <= 0) return;
   finish(SelectionResult{.mode = SelectMode::region, .output = output.name, .area = area,
-                         .pixels = crop(shot->image, pixels)});
+                         .pixels = frozen(output.name, area)});
 }
 
 void Selection::finish_output(const vw::Output& output) {
@@ -168,6 +173,8 @@ void Selection::build_toolbar(vw::Ui& ui, float width) {
   auto& background = ui.scene().rectangles[panel.begin];
   background.width = content.width + 32.0F;
   background.height = content.height + 32.0F;
+  // vw capped the radius to the 1 px it was made with.
+  background.radius = 26.0F;
   ui.move(content, 16.0F, 16.0F);
   const vw::Widget toolbar{.begin = panel.begin, .end = content.end, .width = content.width + 32.0F,
                            .height = content.height + 32.0F};
@@ -197,7 +204,7 @@ void Selection::build_loupe(vw::Ui& ui, const vw::Output& output, float width, f
         const long sx = ix - cells / 2 + static_cast<long>(u) * cells / static_cast<long>(size);
         if (sx < 0 || sx >= image_width) continue;
         pixels[static_cast<std::size_t>(v) * size + u] =
-            (*image.rgba)[static_cast<std::size_t>(sy) * image.width + static_cast<std::size_t>(sx)];
+            rgba8_at(image, static_cast<std::uint32_t>(sx), static_cast<std::uint32_t>(sy));
       }
     }
     loupe_ = {output.name, ix, iy, size, make_bitmap(size, size, std::move(pixels))};
@@ -310,7 +317,8 @@ void Selection::build(vw::Ui& ui, const vw::Output& output) {
     input.on_click = [this, name, window_at](const vw::ClickEvent& event) {
       if (!event.left()) return;
       if (const std::optional<WindowBox> window = window_at(event.x, event.y))
-        finish(SelectionResult{.mode = SelectMode::window, .output = name, .area = window->rect, .window = window->id});
+        finish(SelectionResult{.mode = SelectMode::window, .output = name, .area = window->rect, .window = window->id,
+                               .pixels = frozen(name, window->rect)});
     };
   } else if (mode_ == SelectMode::output) {
     input.on_click = [this, output](const vw::ClickEvent& event) { if (event.left()) finish_output(output); };
@@ -342,7 +350,7 @@ void Selection::build(vw::Ui& ui, const vw::Output& output) {
           .input = {.on_click = [this, window, name](const vw::ClickEvent& event) {
                       if (event.left())
                         finish(SelectionResult{.mode = SelectMode::window, .output = name, .area = window.rect,
-                                               .window = window.id});
+                                               .window = window.id, .pixels = frozen(name, window.rect)});
                     },
                     .on_hover = [this, id = window.id, name](bool inside) {
                       if (inside) { hovered_ = id; hovered_output_ = name; }

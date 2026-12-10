@@ -100,7 +100,7 @@ int main(int argc, char** argv) {
       std::fprintf(stderr, "xdg-desktop-portal-zwwm: %s\n", capture.error().c_str());
       return EXIT_FAILURE;
     }
-    Captures captures(capture);
+    Captures captures(capture, loop);
     Dialogs dialogs(loop);
     zwui::Selection selection;
 
