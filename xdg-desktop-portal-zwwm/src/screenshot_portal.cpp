@@ -171,7 +171,7 @@ void ScreenshotPortal::confirm(std::uint64_t id) {
     if (shown == nullptr) return;
     const std::string who = shown->app_id.empty() ? "An application" : shown->app_id;
     std::vector<vw::Widget> content{ui.image({.bitmap = shown->image, .width = 512.0F, .height = 300.0F,
-                                              .fit = vw::ImageFit::contain, .radius = 8.0F})};
+                                              .fit = vw::ImageFit::contain, .radius = 18.0F})};
     std::vector<vw::Widget> buttons{
         zwui::button(ui, {.text = "Cancel", .on_click = [this, id] { complete(id, 1); }}),
         zwui::button(ui, {.text = "Save As…", .on_click = [this, id] { save_as(id); }}),

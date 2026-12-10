@@ -1,0 +1,35 @@
+#version 450
+// @vw name: zwwm selection
+// @vw params: x, y, width, height
+//
+// One rectangle over the whole output: dims everything outside a rounded hole
+// (color), tints inside it (color2) and draws a translucent frame with a soft
+// glow just outside its edge (border_color, border width). The hole comes in
+// shader_params as fractions of the rectangle; the rectangle's radius rounds it.
+#include <vw/shader.glsl>
+
+vec4 over(vec4 top, vec4 bottom) { return top + bottom * (1.0 - top.a); }
+
+void main() {
+  ivec2 pixel;
+  vec2 local;
+  if (!vw_begin(pixel, local)) return;
+
+  vec4 hole = vw.shader_params * vec4(vw_size(), vw_size());
+  if (hole.z <= 0.0 || hole.w <= 0.0) {
+    vw_blend(pixel, vw_premultiply(vw.color, 1.0));
+    return;
+  }
+  vec2 half_size = hole.zw * 0.5;
+  float d = vw_rounded_box(local - hole.xy - half_size, half_size, vw_radius());
+  float frame = max(vw.params.y, 1.0);
+
+  float outside = clamp(0.5 + d, 0.0, 1.0);
+  vec4 result = vw_premultiply(vw.color, outside);
+  result = over(vw_premultiply(vw.color2, 1.0 - outside), result);
+  float glow = exp(-max(d - frame, 0.0) / (frame * 4.0)) * step(0.0, d);
+  result = over(vw_premultiply(vw.border_color, glow * 0.35), result);
+  float ring = vw_coverage(abs(d - frame * 0.5) - frame * 0.5);
+  result = over(vw_premultiply(vw.border_color, ring), result);
+  vw_blend(pixel, result);
+}

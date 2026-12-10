@@ -24,7 +24,7 @@ struct Theme {
   vw::Color danger = vw::rgb(0xf7768e);
   vw::Color scrim = vw::rgba(0x0000008c);
   std::string font = "sans-serif";
-  float radius = 10.0F;
+  float radius = 20.0F;
   bool dark = true;
   // Colours come from blxshell's generated scheme.
   bool generated = false;
