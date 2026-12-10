@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -108,6 +109,8 @@ void Selection::begin(std::vector<ScreenFrame> frames, std::vector<WindowBox> wi
   dragging_ = false;
   drag_output_.clear();
   hovered_ = 0;
+  pointer_output_.clear();
+  loupe_ = {};
   active_ = true;
 }
 
@@ -169,6 +172,66 @@ void Selection::build_toolbar(vw::Ui& ui, float width) {
   const vw::Widget toolbar{.begin = panel.begin, .end = content.end, .width = content.width + 32.0F,
                            .height = content.height + 32.0F};
   ui.move(toolbar, std::round((width - toolbar.width) / 2.0F), 24.0F);
+}
+
+void Selection::build_loupe(vw::Ui& ui, const vw::Output& output, float width, float height) {
+  const ScreenFrame* shot = frame(output.name);
+  if (pointer_output_ != output.name || shot == nullptr || shot->image.empty() || width <= 0 || height <= 0) return;
+  // An odd count keeps the picked pixel in the middle cell.
+  constexpr long cells = 15;
+  constexpr float diameter = 140.0F;
+  const vw::Bitmap& image = shot->image;
+  const long image_width = static_cast<long>(image.width);
+  const long image_height = static_cast<long>(image.height);
+  // The same mapping the click uses, so the loupe shows the pixel that is picked.
+  const long ix = std::clamp(static_cast<long>(pointer_x_ / width * static_cast<double>(image_width)), 0L, image_width - 1);
+  const long iy = std::clamp(static_cast<long>(pointer_y_ / height * static_cast<double>(image_height)), 0L, image_height - 1);
+  // One loupe pixel per output pixel, so nearest-neighbour cells stay sharp.
+  const auto size = static_cast<std::uint32_t>(std::max(1.0, std::round(diameter * output.scale)));
+  if (loupe_.output != output.name || loupe_.x != ix || loupe_.y != iy || loupe_.size != size) {
+    std::vector<std::uint32_t> pixels(static_cast<std::size_t>(size) * size, 0xff000000U);
+    for (std::uint32_t v = 0; v < size; ++v) {
+      const long sy = iy - cells / 2 + static_cast<long>(v) * cells / static_cast<long>(size);
+      if (sy < 0 || sy >= image_height) continue;
+      for (std::uint32_t u = 0; u < size; ++u) {
+        const long sx = ix - cells / 2 + static_cast<long>(u) * cells / static_cast<long>(size);
+        if (sx < 0 || sx >= image_width) continue;
+        pixels[static_cast<std::size_t>(v) * size + u] =
+            (*image.rgba)[static_cast<std::size_t>(sy) * image.width + static_cast<std::size_t>(sx)];
+      }
+    }
+    loupe_ = {output.name, ix, iy, size, make_bitmap(size, size, std::move(pixels))};
+  }
+
+  const auto cx = static_cast<float>(pointer_x_), cy = static_cast<float>(pointer_y_);
+  const float r = diameter / 2.0F;
+  const auto colour = color_at(image, static_cast<std::uint32_t>(ix), static_cast<std::uint32_t>(iy));
+  const vw::Color picked{static_cast<float>(colour[0]), static_cast<float>(colour[1]), static_cast<float>(colour[2]), 1.0F};
+  const vw::Color inverted{1.0F - picked[0], 1.0F - picked[1], 1.0F - picked[2], 1.0F};
+
+  ui.move(ui.rectangle({.width = diameter + 10.0F, .height = diameter + 10.0F, .radius = r + 5.0F,
+                        .color = with_alpha(theme().window, 0.9F)}),
+          cx - r - 5.0F, cy - r - 5.0F);
+  ui.move(ui.image({.bitmap = loupe_.image, .width = diameter, .height = diameter, .fit = vw::ImageFit::stretch,
+                    .radius = r}),
+          cx - r, cy - r);
+  const float cell = diameter / static_cast<float>(cells);
+  ui.move(ui.rectangle({.width = cell, .height = cell, .radius = 2.0F, .color = vw::rgba(0x00000000),
+                        .border_width = 1.5F, .border_color = inverted}),
+          cx - cell / 2.0F, cy - cell / 2.0F);
+
+  char hex[8];
+  std::snprintf(hex, sizeof(hex), "#%02x%02x%02x", static_cast<int>(std::lround(picked[0] * 255.0F)),
+                static_cast<int>(std::lround(picked[1] * 255.0F)), static_cast<int>(std::lround(picked[2] * 255.0F)));
+  const float pill_width = text_width(hex, 14.0F, vw::weight::semibold) + 28.0F;
+  const vw::Widget pill = ui.rectangle({.width = pill_width, .height = 30.0F, .radius = 15.0F, .color = picked});
+  const vw::Widget text = ui.text({.text = hex, .font = theme().font, .size = 14.0F, .weight = vw::weight::semibold,
+                                   .color = inverted});
+  const vw::Widget label = ui.stack({pill, text}, {.clip = false});
+  // Below the loupe, or above it near the bottom edge.
+  float top = cy + r + 12.0F;
+  if (top + label.height > height) top = cy - r - 12.0F - label.height;
+  ui.move(label, cx - label.width / 2.0F, top);
 }
 
 void Selection::build(vw::Ui& ui, const vw::Output& output) {
@@ -252,6 +315,14 @@ void Selection::build(vw::Ui& ui, const vw::Output& output) {
   } else if (mode_ == SelectMode::output) {
     input.on_click = [this, output](const vw::ClickEvent& event) { if (event.left()) finish_output(output); };
   } else if (mode_ == SelectMode::color) {
+    input.on_motion = [this, name](const vw::MotionEvent& event) {
+      pointer_output_ = name;
+      pointer_x_ = event.x;
+      pointer_y_ = event.y;
+    };
+    input.on_hover = [this, name](bool inside) {
+      if (!inside && pointer_output_ == name) pointer_output_.clear();
+    };
     input.on_click = [this, name, width, height](const vw::ClickEvent& event) {
       const ScreenFrame* shot = frame(name);
       if (!event.left() || shot == nullptr || width <= 0 || height <= 0) return;
@@ -281,6 +352,7 @@ void Selection::build(vw::Ui& ui, const vw::Output& output) {
     }
   }
 
+  if (mode_ == SelectMode::color) build_loupe(ui, output, width, height);
   build_toolbar(ui, width);
 
   ui.keyboard([this](const vw::KeyEvent& key) {
