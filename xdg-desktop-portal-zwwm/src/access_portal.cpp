@@ -79,12 +79,18 @@ void AccessPortal::show(std::unique_ptr<Pending> pending, const std::string& han
     Pending& current = *found->second;
     std::string heading = current.subtitle;
     if (heading.empty()) heading = current.app_id.empty() ? current.title : current.app_id + " requests access";
-    std::vector<vw::Widget> content;
-    for (zwui::Choice& choice : current.choices) content.push_back(zwui::choice(ui, choice));
-    std::vector<vw::Widget> buttons{
-        zwui::button(ui, {.text = current.deny_label, .on_click = [this, id] { complete(id, 1); }}),
-        zwui::button(ui, {.text = current.grant_label, .primary = true, .on_click = [this, id] { complete(id, 0); }})};
-    zwui::dialog(ui, {.width = 440.0F, .title = heading, .body = current.body}, std::move(content), std::move(buttons));
+    zwui::dialog(
+        ui, {.width = 440.0F, .title = heading, .body = current.body},
+        [&current](vw::Ui& ui) {
+          std::vector<vw::Widget> content;
+          for (zwui::Choice& choice : current.choices) content.push_back(zwui::choice(ui, choice));
+          return content;
+        },
+        [this, id, &current](vw::Ui& ui) {
+          return std::vector<vw::Widget>{
+              zwui::button(ui, {.text = current.deny_label, .on_click = [this, id] { complete(id, 1); }}),
+              zwui::button(ui, {.text = current.grant_label, .primary = true, .on_click = [this, id] { complete(id, 0); }})};
+        });
     ui.keyboard([this, id](const vw::KeyEvent& key) {
       if (key.name == "Escape") { complete(id, 1); return true; }
       return false;

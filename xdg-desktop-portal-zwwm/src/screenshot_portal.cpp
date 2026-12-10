@@ -174,15 +174,18 @@ void ScreenshotPortal::confirm(std::uint64_t id) {
     Pending* shown = find(id);
     if (shown == nullptr) return;
     const std::string who = shown->app_id.empty() ? "An application" : shown->app_id;
-    std::vector<vw::Widget> content{ui.image({.bitmap = shown->image, .width = 512.0F, .height = 300.0F,
-                                              .fit = vw::ImageFit::contain, .radius = 18.0F})};
-    std::vector<vw::Widget> buttons{
-        zwui::button(ui, {.text = "Cancel", .on_click = [this, id] { complete(id, 1); }}),
-        zwui::button(ui, {.text = "Save As…", .on_click = [this, id] { save_as(id); }}),
-        zwui::button(ui, {.text = "Share", .primary = true, .on_click = [this, id] { share(id); }})};
-    zwui::dialog(ui, {.width = 560.0F, .title = "Share screenshot?",
-                      .body = who + " will receive this image."},
-                 std::move(content), std::move(buttons));
+    zwui::dialog(
+        ui, {.width = 560.0F, .title = "Share screenshot?", .body = who + " will receive this image."},
+        [shown](vw::Ui& ui) {
+          return std::vector<vw::Widget>{ui.image({.bitmap = shown->image, .width = 512.0F, .height = 300.0F,
+                                                   .fit = vw::ImageFit::contain, .radius = 18.0F})};
+        },
+        [this, id](vw::Ui& ui) {
+          return std::vector<vw::Widget>{
+              zwui::button(ui, {.text = "Cancel", .on_click = [this, id] { complete(id, 1); }}),
+              zwui::button(ui, {.text = "Save As\u2026", .on_click = [this, id] { save_as(id); }}),
+              zwui::button(ui, {.text = "Share", .primary = true, .on_click = [this, id] { share(id); }})};
+        });
     ui.keyboard([this, id](const vw::KeyEvent& key) {
       if (key.name == "Escape") { complete(id, 1); return true; }
       if (key.name == "Return") { share(id); return true; }
