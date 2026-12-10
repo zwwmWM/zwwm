@@ -2,6 +2,7 @@
 
 #include "captures.hpp"
 #include "dialogs.hpp"
+#include "loop.hpp"
 
 #include <zwwm-ui/controls.hpp>
 #include <zwwm-ui/pixels.hpp>
