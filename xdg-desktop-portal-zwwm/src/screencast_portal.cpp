@@ -239,9 +239,8 @@ void ScreenCastPortal::show_picker(const std::string& path) {
     for (const Source& source : sources) {
       const bool selected = source.type == current.source_type && source.id == current.source_id;
       const vw::Widget background = ui.rectangle({
-          .width = row_width, .height = 52.0F, .radius = 8.0F,
+          .width = row_width, .height = 52.0F, .radius = 18.0F,
           .color = selected ? zwui::theme().selection : zwui::theme().panel,
-          .border_width = selected ? 1.0F : 0.0F, .border_color = zwui::theme().accent,
           .input = {.on_click = [this, path, type = source.type, id = source.id](const vw::ClickEvent& event) {
                       const auto it = sessions_.find(path);
                       if (!event.left() || it == sessions_.end()) return;

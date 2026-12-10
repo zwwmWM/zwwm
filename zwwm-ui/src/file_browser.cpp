@@ -284,7 +284,7 @@ vw::Widget FileBrowser::build_row(vw::Ui& ui, std::size_t index, float width) {
   const Entry& entry = entries_[index];
   const bool selected = selected_.contains(index);
   const vw::Widget background = ui.rectangle({
-      .width = width, .height = 30.0F, .radius = 6.0F,
+      .width = width, .height = 30.0F, .radius = 15.0F,
       .color = selected ? theme().selection : vw::rgba(0x00000000),
       .input = {.on_click = [this, index](const vw::ClickEvent& event) { if (event.left()) click(index, false); },
                 .hover = vw::Hover{.color = selected ? theme().selection : theme().raised}}});
@@ -326,8 +326,8 @@ void FileBrowser::build(vw::Ui& ui) {
            }}), pad);
   const float location_width = width - x - pad - 120.0F;
   place_at(ui.text_field({.id = "location-" + id, .value = folder_.string(), .placeholder = "Type a path",
-                          .width = location_width, .height = 34.0F, .radius = 8.0F,
-                          .color = theme().panel, .border_color = theme().border, .focus_color = theme().accent,
+                          .width = location_width, .height = 34.0F, .radius = 17.0F,
+                          .color = theme().panel, .border_color = theme().panel, .focus_color = theme().accent,
                           .text_color = theme().text, .placeholder_color = theme().muted, .font = theme().font,
                           .on_submit = [this](const std::string& text) { submit_location(text); }}),
            pad);
@@ -367,7 +367,7 @@ void FileBrowser::build(vw::Ui& ui) {
     const vw::Widget caption = label(ui, {.text = "Name", .color = theme().muted});
     const vw::Widget field = ui.text_field({.id = "name-" + id, .value = name_, .placeholder = "File name",
                                             .width = width - 2 * pad - caption.width - 12.0F, .height = 34.0F,
-                                            .radius = 8.0F, .color = theme().panel, .border_color = theme().border,
+                                            .radius = 17.0F, .color = theme().panel, .border_color = theme().panel,
                                             .focus_color = theme().accent, .text_color = theme().text,
                                             .placeholder_color = theme().muted, .font = theme().font,
                                             .autofocus = true,
@@ -395,7 +395,7 @@ void FileBrowser::build(vw::Ui& ui) {
   for (const Place& place : places()) {
     const bool current = folder_ == place.path;
     const vw::Widget row_background = ui.rectangle({
-        .width = sidebar - 12.0F, .height = 30.0F, .radius = 6.0F,
+        .width = sidebar - 12.0F, .height = 30.0F, .radius = 15.0F,
         .color = current ? theme().selection : vw::rgba(0x00000000),
         .input = {.on_click = [this, path = place.path](const vw::ClickEvent& event) { if (event.left()) navigate(path); },
                   .hover = vw::Hover{.color = current ? theme().selection : theme().raised}}});

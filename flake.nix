@@ -112,6 +112,7 @@
               pipewire
               pipewire.dev
               seatd
+              shaderc
               systemdLibs
               xdg-desktop-portal
               xdg-desktop-portal-gtk

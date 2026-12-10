@@ -6,7 +6,12 @@
 #include <vw/host.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <filesystem>
+#include <string>
+#include <string_view>
+#include <system_error>
 #include <utility>
 
 namespace zwui {
@@ -22,24 +27,62 @@ const char* mode_name(SelectMode mode) {
   return "";
 }
 
-// Dims everything but `hole`.
-void dim_except(vw::Ui& ui, float width, float height, std::optional<Rect> hole, vw::Color color) {
+#ifndef ZWWM_UI_SHADER_DIRS
+#define ZWWM_UI_SHADER_DIRS ""
+#endif
+
+// The compiled selection.comp from the first directory that has it; empty when none does.
+const std::string& selection_shader() {
+  static const std::string path = [] {
+    std::string_view directories = ZWWM_UI_SHADER_DIRS;
+    while (!directories.empty()) {
+      const std::size_t colon = directories.find(':');
+      const std::filesystem::path candidate =
+          std::filesystem::path(directories.substr(0, colon)) / "selection.vws";
+      std::error_code error;
+      if (std::filesystem::is_regular_file(candidate, error)) return candidate.string();
+      directories = colon == std::string_view::npos ? std::string_view{} : directories.substr(colon + 1);
+    }
+    return std::string{};
+  }();
+  return path;
+}
+
+vw::Color with_alpha(vw::Color color, float alpha) {
+  color[3] = alpha;
+  return color;
+}
+
+// Dims everything but a rounded `hole` and frames it with translucent accent,
+// drawn by the selection shader; plain rectangles stand in without it.
+void veil(vw::Ui& ui, float width, float height, std::optional<Rect> hole, vw::Color dim, float radius = 16.0F) {
+  const vw::Color frame = with_alpha(theme().accent, 0.7F);
+  if (const std::string& shader = selection_shader(); !shader.empty()) {
+    std::array<float, 4> params{};
+    if (hole && !hole->empty() && width > 0 && height > 0)
+      params = {static_cast<float>(hole->x) / width, static_cast<float>(hole->y) / height,
+                static_cast<float>(hole->width) / width, static_cast<float>(hole->height) / height};
+    ui.rectangle({.width = width, .height = height, .radius = radius, .color = dim,
+                  .color2 = with_alpha(theme().accent, 0.08F), .border_width = 2.0F, .border_color = frame,
+                  .shader = shader, .shader_params = params});
+    return;
+  }
   if (!hole || hole->empty()) {
-    ui.rectangle({.width = width, .height = height, .color = color});
+    ui.rectangle({.width = width, .height = height, .color = dim});
     return;
   }
   const auto x = static_cast<float>(hole->x), y = static_cast<float>(hole->y);
   const auto w = static_cast<float>(hole->width), h = static_cast<float>(hole->height);
   const auto band = [&](float bx, float by, float bw, float bh) {
     if (bw <= 0 || bh <= 0) return;
-    ui.move(ui.rectangle({.width = bw, .height = bh, .color = color}), bx, by);
+    ui.move(ui.rectangle({.width = bw, .height = bh, .color = dim}), bx, by);
   };
   band(0, 0, width, y);
   band(0, y + h, width, height - y - h);
   band(0, y, x, h);
   band(x + w, y, width - x - w, h);
-  ui.move(ui.rectangle({.width = w, .height = h, .radius = 2.0F, .color = vw::rgba(0x00000000),
-                        .border_width = 2.0F, .border_color = theme().accent}), x, y);
+  ui.move(ui.rectangle({.width = w, .height = h, .radius = radius, .color = with_alpha(theme().accent, 0.08F),
+                        .border_width = 2.0F, .border_color = frame}), x, y);
 }
 
 Rect normalized(double ax, double ay, double bx, double by, float width, float height) {
@@ -106,8 +149,8 @@ void Selection::finish_output(const vw::Output& output) {
 }
 
 void Selection::build_toolbar(vw::Ui& ui, float width) {
-  const vw::Widget panel = ui.rectangle({.width = 1.0F, .height = 1.0F, .radius = 14.0F, .color = theme().window,
-                                         .border_width = 1.0F, .border_color = theme().border});
+  const vw::Widget panel = ui.rectangle({.width = 1.0F, .height = 1.0F, .radius = 26.0F,
+                                         .color = with_alpha(theme().window, 0.92F)});
   std::vector<vw::Widget> buttons;
   if (options_.modes.size() > 1)
     for (const SelectMode mode : options_.modes)
@@ -120,11 +163,11 @@ void Selection::build_toolbar(vw::Ui& ui, float width) {
   rows.push_back(ui.row(buttons, {.gap = 8.0F}));
   const vw::Widget content = ui.column(rows, {.gap = 10.0F});
   auto& background = ui.scene().rectangles[panel.begin];
-  background.width = content.width + 24.0F;
-  background.height = content.height + 24.0F;
-  ui.move(content, 12.0F, 12.0F);
-  const vw::Widget toolbar{.begin = panel.begin, .end = content.end, .width = content.width + 24.0F,
-                           .height = content.height + 24.0F};
+  background.width = content.width + 32.0F;
+  background.height = content.height + 32.0F;
+  ui.move(content, 16.0F, 16.0F);
+  const vw::Widget toolbar{.begin = panel.begin, .end = content.end, .width = content.width + 32.0F,
+                           .height = content.height + 32.0F};
   ui.move(toolbar, std::round((width - toolbar.width) / 2.0F), 24.0F);
 }
 
@@ -156,21 +199,21 @@ void Selection::build(vw::Ui& ui, const vw::Output& output) {
   switch (mode_) {
     case SelectMode::region:
       if (dragging_ && drag_output_ == name)
-        dim_except(ui, width, height, normalized(start_x_, start_y_, end_x_, end_y_, width, height), theme().scrim);
+        veil(ui, width, height, normalized(start_x_, start_y_, end_x_, end_y_, width, height), theme().scrim);
       else
-        dim_except(ui, width, height, std::nullopt, vw::rgba(0x00000050));
+        veil(ui, width, height, std::nullopt, vw::rgba(0x00000050));
       break;
     case SelectMode::window: {
       std::optional<Rect> hole;
       if (hovered_output_ == name)
         for (const WindowBox& window : here)
           if (window.id == hovered_) hole = window.rect;
-      dim_except(ui, width, height, hole, theme().scrim);
+      veil(ui, width, height, hole, theme().scrim);
       break;
     }
     case SelectMode::output:
-      ui.rectangle({.width = width, .height = height, .color = vw::rgba(0x00000000), .border_width = 4.0F,
-                    .border_color = theme().accent});
+      veil(ui, width, height, Rect{6, 6, static_cast<int>(width) - 12, static_cast<int>(height) - 12},
+           vw::rgba(0x00000000), 24.0F);
       break;
     case SelectMode::color: break;
   }

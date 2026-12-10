@@ -25,6 +25,7 @@
 , libxcb
 , pipewire
 , seatd
+, shaderc
 , systemdLibs
 , vw
 , xdg-desktop-portal
@@ -65,7 +66,8 @@ stdenv.mkDerivation {
     ];
   };
 
-  nativeBuildInputs = [ cmake ninja pkg-config makeWrapper ];
+  # shaderc: glslc, which vw-shaderc runs for zwwm-ui's shader.
+  nativeBuildInputs = [ cmake ninja pkg-config makeWrapper shaderc ];
 
   buildInputs = [
     dbus

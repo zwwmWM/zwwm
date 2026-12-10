@@ -404,6 +404,19 @@ if vw_dep.found()
   # vw props are aggregates whose defaulted fields are left out on purpose.
   vw_cpp = strict_cpp + ['-Wno-missing-designated-field-initializers']
   zwwm_ui_inc = include_directories('zwwm-ui/include')
+  # The selection overlay's GPU frame, compiled to vw's .vws format.
+  vw_prefix = vw_dep.get_variable(cmake: 'PACKAGE_PREFIX_DIR')
+  vw_shaderc = find_program('vw-shaderc', dirs: [vw_prefix / 'bin'])
+  zwwm_ui_shader_dir = get_option('prefix') / get_option('datadir') / 'zwwm-ui'
+  custom_target(
+    'zwwm-ui-selection-shader',
+    input: 'zwwm-ui/shaders/selection.comp',
+    output: 'selection.vws',
+    command: [vw_shaderc, '-I', vw_prefix / 'include', '@INPUT@', '-o', '@OUTPUT@'],
+    build_by_default: true,
+    install: true,
+    install_dir: get_option('datadir') / 'zwwm-ui',
+  )
   zwwm_ui = static_library(
     'zwwm-ui',
     [
@@ -415,7 +428,7 @@ if vw_dep.found()
     ],
     include_directories: [zwwm_ui_inc, include_directories('zwwm-ui/vendor', is_system: true)],
     dependencies: [vw_dep, inotify],
-    cpp_args: vw_cpp,
+    cpp_args: vw_cpp + ['-DZWWM_UI_SHADER_DIRS="' + zwwm_ui_shader_dir + ':' + meson.current_build_dir() + '"'],
   )
   zwwm_ui_dep = declare_dependency(link_with: zwwm_ui, include_directories: zwwm_ui_inc, dependencies: [vw_dep, inotify])
 
