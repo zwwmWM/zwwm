@@ -233,6 +233,7 @@ struct RuntimeBackend::DrmOutput {
     bool content_ready = false;
     bool suppress_geometry_animation = false;
     bool track_geometry_animation = false;
+    bool scale_close_reflow = true;
     bool camera_motion = false;
     bool restore_scene = false;
     double camera_scale = 1.0;
@@ -1067,6 +1068,7 @@ void RuntimeBackend::present(const ShmBufferView& buffer) {
         updated.removed = closing; updated.tag_outgoing = false;
         updated.suppress_geometry_animation = buffer.suppress_geometry_animation;
         updated.track_geometry_animation = buffer.track_geometry_animation;
+        updated.scale_close_reflow = buffer.scale_close_reflow;
         updated.camera_motion = buffer.camera_motion;
         updated.restore_scene = buffer.restore_scene;
         updated.camera_scale = buffer.camera_scale;
@@ -1160,6 +1162,7 @@ void RuntimeBackend::present(const ShmBufferView& buffer) {
     updated.fullscreen = buffer.fullscreen;
     updated.suppress_geometry_animation = buffer.suppress_geometry_animation;
     updated.track_geometry_animation = buffer.track_geometry_animation;
+    updated.scale_close_reflow = buffer.scale_close_reflow;
     updated.camera_motion = buffer.camera_motion;
     updated.restore_scene = buffer.restore_scene;
     updated.camera_scale = buffer.camera_scale;
@@ -1671,7 +1674,7 @@ void RuntimeBackend::repaint(DrmOutput& card) {
       animation_targets.push_back(
           {surface.id, bounds, !surface.suppress_geometry_animation,
             !surface.restore_scene && (!tag || surface.tag_outgoing), surface.track_geometry_animation,
-            surface.camera_motion || surface.restore_scene});
+            surface.camera_motion || surface.restore_scene, surface.scale_close_reflow});
   }
   card.animations.update(animation_targets, now);
   for (auto& surface : card.shm_textures) {

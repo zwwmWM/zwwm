@@ -554,6 +554,11 @@ the freed space stays anchored at the edge it keeps. All windows in one close
 finish together: a window that reflows later in the same close starts from
 where it is and catches up with the rest.
 
+`scale` applies to `focus-fibonacci` and to layouts from layout plugins.
+There, a close also keeps the split directions of the windows that take over
+the freed space, so they only grow toward it instead of rotating into new
+places. `master-stack` and `endless-canvas` always use `slide`.
+
 ## Layout
 
 zwwm provides `master-stack`, `focus-fibonacci`, and `endless-canvas` layouts.

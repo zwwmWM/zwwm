@@ -10,11 +10,13 @@ namespace zwwm::layout {
 struct FibonacciLeaf {
   WindowId id = 0;
   std::vector<bool> path;
+  std::vector<bool> vertical;
 };
 
 void reconcile_fibonacci_leaves(std::vector<FibonacciLeaf>& leaves,
                                 const std::vector<WindowId>& window_ids,
-                                WindowId focused_id);
+                                WindowId focused_id,
+                                bool keep_splits = false);
 
 [[nodiscard]] std::vector<Placement> arrange_focus_fibonacci(
     const std::vector<FibonacciLeaf>& leaves, renderer::Rect work_area,

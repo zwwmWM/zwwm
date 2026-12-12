@@ -102,6 +102,7 @@ struct AnimationTarget {
   bool track = false;
   // Camera-driven geometry follows one shared viewport, never per-window easing.
   bool camera_motion = false;
+  bool scale_reflow = true;
 };
 
 struct AnimationSample {

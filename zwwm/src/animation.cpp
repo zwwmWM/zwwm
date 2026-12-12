@@ -334,7 +334,7 @@ void AnimationSystem::update(std::span<const AnimationTarget> targets, std::uint
     } else if (returning && !target.animate_presence) {
       state.from = coordinates(target.bounds);
       state.transition = Transition::idle;
-    } else if (scale_reflow && config_.enabled && config_.duration_ms != 0 && changed && !returning &&
+    } else if (scale_reflow && target.scale_reflow && config_.enabled && config_.duration_ms != 0 && changed && !returning &&
                config_.resize && target.animate) {
       state.from = current_bounds;
       const std::uint64_t ends_us = *reflow_started_us_ + std::uint64_t{move_duration()} * 1000U;
