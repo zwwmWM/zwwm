@@ -9,7 +9,14 @@ namespace zwwm::layout {
 
 void reconcile_fibonacci_leaves(std::vector<FibonacciLeaf>& leaves,
                                 const std::vector<WindowId>& window_ids,
-                                WindowId focused_id) {
+                                WindowId focused_id,
+                                bool keep_splits) {
+  for (auto& leaf : leaves) {
+    if (!keep_splits || leaf.vertical.size() != leaf.path.size()) {
+      leaf.vertical.resize(leaf.path.size());
+      for (std::size_t depth = 0; depth < leaf.vertical.size(); ++depth) leaf.vertical[depth] = depth % 2 == 1;
+    }
+  }
   std::erase_if(leaves, [&window_ids](const FibonacciLeaf& leaf) {
     return std::find(window_ids.begin(), window_ids.end(), leaf.id) == window_ids.end();
   });
@@ -29,8 +36,11 @@ void reconcile_fibonacci_leaves(std::vector<FibonacciLeaf>& leaves,
         }
         if (first == second) continue;
         for (auto& leaf : leaves) {
-          if (leaf.path.size() >= depth && std::equal(parent.begin(), parent.end(), leaf.path.begin()))
+          if (leaf.path.size() >= depth && std::equal(parent.begin(), parent.end(), leaf.path.begin())) {
             leaf.path.erase(leaf.path.begin() + static_cast<std::ptrdiff_t>(depth - 1));
+            if (keep_splits) leaf.vertical.erase(leaf.vertical.begin() + static_cast<std::ptrdiff_t>(depth - 1));
+            else leaf.vertical.pop_back();
+          }
         }
         collapsed = true;
       }
@@ -42,17 +52,20 @@ void reconcile_fibonacci_leaves(std::vector<FibonacciLeaf>& leaves,
   for (const auto id : window_ids) {
     if (std::any_of(leaves.begin(), leaves.end(), [id](const auto& leaf) { return leaf.id == id; })) continue;
     if (leaves.empty()) {
-      leaves.push_back({id, {}});
+      leaves.push_back({id, {}, {}});
       continue;
     }
     auto target = std::find_if(leaves.begin(), leaves.end(), [focused_id](const auto& leaf) {
       return leaf.id == focused_id;
     });
     if (target == leaves.end()) target = std::prev(leaves.end());
+    const bool vertical = keep_splits && !target->vertical.empty() ? !target->vertical.back()
+                                                                   : target->path.size() % 2 == 1;
     auto new_path = target->path;
     target->path.push_back(false);
+    target->vertical.push_back(vertical);
     new_path.push_back(true);
-    leaves.push_back({id, std::move(new_path)});
+    leaves.push_back({id, std::move(new_path), target->vertical});
   }
 }
 
@@ -75,7 +88,8 @@ std::vector<Placement> arrange_focus_fibonacci(const std::vector<FibonacciLeaf>&
     std::int64_t h = height;
     for (std::size_t depth = 0; depth < leaf.path.size(); ++depth) {
       const bool second = leaf.path[depth];
-      if (depth % 2 == 0) {
+      const bool vertical = depth < leaf.vertical.size() ? leaf.vertical[depth] : depth % 2 == 1;
+      if (!vertical) {
         const auto gap = std::min<std::int64_t>(inner_gap, std::max<std::int64_t>(0, w - 2));
         const auto first = (w - gap) / 2;
         if (second) {

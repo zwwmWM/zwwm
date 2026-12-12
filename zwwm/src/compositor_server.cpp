@@ -828,7 +828,8 @@ std::vector<layout::Placement> root_placements(const Observer* observer, const X
     auto& leaves = output_state_value->fibonacci_leaves[output_state_value->active_tag - 1];
     const auto focused_id = root(observer->seat->toplevel_focus) == nullptr ? 0 :
                             root(observer->seat->toplevel_focus)->id;
-    layout::reconcile_fibonacci_leaves(leaves, roots, focused_id);
+    layout::reconcile_fibonacci_leaves(leaves, roots, focused_id,
+                                       observer->config->animations.close_reflow == CloseReflow::scale);
     const std::int32_t outer_gap = observer->config->layout.smart_gaps && leaves.size() == 1 ? 0 :
                                    static_cast<std::int32_t>(observer->config->layout.outer_gap);
     const std::int32_t inner_gap = static_cast<std::int32_t>(observer->config->layout.inner_gap);
@@ -1555,6 +1556,8 @@ void notify_surface(SurfaceState* s) {
        (seat->interactive != nullptr && !canvas_interaction));
   view.track_geometry_animation = view.toplevel && canvas_interaction && !zoom_frame;
   view.suppress_geometry_animation = view.suppress_geometry_animation || s->observer->external_layout_snap;
+  view.scale_close_reflow = !endless_canvas(s->observer) &&
+      (static_cast<bool>(s->observer->external_layout) || s->observer->config->layout.kind != LayoutConfig::Kind::master_stack);
   view.camera_motion = s->observer->camera_frame && canvas_window;
   absolute_position(s, &view.x, &view.y);
     if (auto* xdg_root = root(s)->xdg_surface;
@@ -2339,6 +2342,7 @@ void surface_commit(zwayland::server::Client*, zwayland::server::Resource* r) {
       if (root(seat->pointer_grab) == s) seat->pointer_grab = nullptr;
       if (seat->toplevel_focus == s) seat->toplevel_focus = nullptr;
       if (seat->regular_focus == s) seat->regular_focus = nullptr;
+      notify_surface(s);
     }
   }
   if ((x != nullptr && x->toplevel != nullptr &&

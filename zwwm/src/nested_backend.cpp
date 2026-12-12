@@ -63,6 +63,7 @@ struct NestedBackend::Window {
   bool content_ready = false;
   bool suppress_geometry_animation = false;
   bool track_geometry_animation = false;
+  bool scale_close_reflow = true;
   bool camera_motion = false;
   bool restore_scene = false;
   double camera_scale = 1.0;
@@ -718,6 +719,7 @@ void NestedBackend::present(const ShmBufferView& buffer) {
       window.removed = false; window.tag_outgoing = false;
        window.suppress_geometry_animation = buffer.suppress_geometry_animation;
        window.track_geometry_animation = buffer.track_geometry_animation;
+       window.scale_close_reflow = buffer.scale_close_reflow;
         window.camera_motion = buffer.camera_motion;
         window.restore_scene = buffer.restore_scene;
        window.camera_scale = buffer.camera_scale;
@@ -838,6 +840,7 @@ void NestedBackend::present(const ShmBufferView& buffer) {
   window.fullscreen = buffer.fullscreen;
   window.suppress_geometry_animation = buffer.suppress_geometry_animation;
   window.track_geometry_animation = buffer.track_geometry_animation;
+  window.scale_close_reflow = buffer.scale_close_reflow;
   window.camera_motion = buffer.camera_motion;
   window.restore_scene = buffer.restore_scene;
   window.camera_scale = buffer.camera_scale;
@@ -947,7 +950,7 @@ void NestedBackend::repaint_gpu() {
       animation_targets.push_back({window.id, bounds,
                                      !window.suppress_geometry_animation,
                                        !window.restore_scene && (!tag || window.tag_outgoing),
-                                       window.track_geometry_animation, window.camera_motion || window.restore_scene});
+                                       window.track_geometry_animation, window.camera_motion || window.restore_scene, window.scale_close_reflow});
   }
   animations_.update(animation_targets, now);
   for (auto& window : windows_) {
@@ -1184,7 +1187,7 @@ void NestedBackend::repaint() {
       animation_targets.push_back({window.id, bounds,
                                       !window.suppress_geometry_animation,
                                        !window.restore_scene && (!tag || window.tag_outgoing),
-                                       window.track_geometry_animation, window.camera_motion || window.restore_scene});
+                                       window.track_geometry_animation, window.camera_motion || window.restore_scene, window.scale_close_reflow});
   }
   const bool camera_moved = std::any_of(windows_.begin(), windows_.end(),
       [](const Window& window) { return window.camera_motion; });
