@@ -3200,6 +3200,7 @@ void get_top(zwayland::server::Client* c, zwayland::server::Resource* r, std::ui
   }
   x->output = x->surface->observer->active_output;
   if (auto* output = output_state(x->surface->observer, x->output)) x->tag = output->active_tag;
+  if (portal_surface(x->surface)) x->floating = true;
   x->toplevel = c->create_resource(&protocol::xdg_toplevel_interface, id, r->version);
   x->toplevel->set_data(x);
   x->toplevel->set_handler(protocol::xdg_toplevel_handler(XdgToplevelHandler{}));

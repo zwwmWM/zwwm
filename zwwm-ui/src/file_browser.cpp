@@ -308,9 +308,8 @@ vw::Widget FileBrowser::build_row(vw::Ui& ui, std::size_t index, float width) {
 void FileBrowser::build(vw::Ui& ui) {
   if (finished_) return;
   const std::string id = std::to_string(serial_);
-  const vw::Size configured = vw::surface_size();
-  const float width = std::max(560.0F, configured.width != 0 ? static_cast<float>(configured.width) : 780.0F);
-  const float height = std::max(380.0F, configured.height != 0 ? static_cast<float>(configured.height) : 540.0F);
+  constexpr float width = 780.0F;
+  constexpr float height = 540.0F;
   constexpr float pad = 16.0F;
   const bool save = request_.mode == FileRequest::Mode::save;
 
@@ -448,8 +447,8 @@ void FileBrowser::build(vw::Ui& ui) {
 
   std::string title = request_.title;
   if (title.empty()) title = save ? "Save File" : request_.directory ? "Choose Folder" : "Open File";
-  ui.toplevel({.width = width, .height = height, .refresh_interval = 5.0, .title = title,
-               .app_id = "xdg-desktop-portal-zwwm", .on_close = [this] { cancel(); }});
+  fixed_toplevel(ui, {.refresh_interval = 5.0, .title = title, .app_id = "xdg-desktop-portal-zwwm",
+                      .on_close = [this] { cancel(); }}, width, height);
 }
 
 }  // namespace zwui

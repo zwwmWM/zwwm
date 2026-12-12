@@ -1,0 +1,5 @@
+-- expect: animations.move.curve must name a curve
+animations = {
+  curves = { pop = { type = "back" overshoot = 0.1 } }
+  move = { curve = "wobbly" }
+}

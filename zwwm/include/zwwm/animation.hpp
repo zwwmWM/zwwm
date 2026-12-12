@@ -7,12 +7,52 @@
 #include <array>
 #include <optional>
 #include <span>
+#include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
 namespace zwwm {
 
 enum class TagTransitionAxis : std::uint8_t { horizontal, vertical };
+enum class CloseReflow : std::uint8_t { slide, scale };
+enum class AnimationCurveKind : std::uint8_t { bezier, back, elastic, bounce, spring, path };
+enum class AnimationKind : std::uint8_t { open, close, move, fade, tag };
+inline constexpr std::size_t kAnimationKinds = 5;
+
+struct AnimationPathPoint {
+  bool operator==(const AnimationPathPoint&) const = default;
+  std::int32_t x_per_mille = 1000;
+  std::int32_t y_per_mille = 1000;
+  bool cubic = false;
+  std::int32_t x1_per_mille = 0;
+  std::int32_t y1_per_mille = 0;
+  std::int32_t x2_per_mille = 0;
+  std::int32_t y2_per_mille = 0;
+};
+
+struct AnimationCurve {
+  bool operator==(const AnimationCurve&) const = default;
+  AnimationCurveKind kind = AnimationCurveKind::bezier;
+  std::int32_t x1_per_mille = 220;
+  std::int32_t y1_per_mille = 0;
+  std::int32_t x2_per_mille = 300;
+  std::int32_t y2_per_mille = 1000;
+  std::uint32_t overshoot_per_mille = 100;
+  std::uint32_t oscillations = 3;
+  std::uint32_t damping = 6;
+  std::uint32_t stiffness = 200;
+  std::uint32_t mass_per_mille = 1000;
+  std::vector<AnimationPathPoint> path;
+};
+
+struct NamedAnimationCurve {
+  bool operator==(const NamedAnimationCurve&) const = default;
+  std::string name;
+  AnimationCurve curve;
+};
+
+[[nodiscard]] double evaluate_curve(const AnimationCurve& curve, double t);
 
 struct AnimationConfig {
   bool operator==(const AnimationConfig&) const = default;
@@ -42,6 +82,13 @@ struct AnimationConfig {
   std::uint32_t tag_parallax_per_mille = 1000;
   std::uint32_t tag_fade_per_mille = 0;
   TagTransitionAxis tag_transition_axis = TagTransitionAxis::horizontal;
+  CloseReflow close_reflow = CloseReflow::slide;
+  std::string curve;
+  std::array<std::string, kAnimationKinds> kind_curves{};
+  std::vector<NamedAnimationCurve> curves;
+
+  [[nodiscard]] std::optional<AnimationCurve> find_curve(std::string_view name) const;
+  [[nodiscard]] AnimationCurve curve_for(AnimationKind kind) const;
 };
 
 struct AnimationTarget {
@@ -103,7 +150,7 @@ class AnimationSystem {
   void remove(std::uint64_t id);
 
  private:
-  enum class Transition : std::uint8_t { idle, resizing, tracking };
+  enum class Transition : std::uint8_t { idle, resizing, tracking, scaling };
   enum class Presence : std::uint8_t { steady, opening, closing };
   struct State {
     std::array<double, 4> from;
@@ -120,18 +167,23 @@ class AnimationSystem {
     std::uint64_t presence_started_us = 0;
     double from_scale = 1.0, target_scale = 1.0;
     double from_offset = 0.0, target_offset = 0.0;
+    std::uint32_t reflow_duration_ms = 0;
     bool present = true;
   };
 
   [[nodiscard]] float progress(const State& state, std::uint64_t now_us) const;
   [[nodiscard]] float progress(std::uint64_t started_us, std::uint32_t duration_ms,
-                               std::uint64_t now_us) const;
+                               std::uint64_t now_us, AnimationKind kind) const;
+  [[nodiscard]] std::uint32_t move_duration() const;
+  [[nodiscard]] std::uint32_t transition_duration(const State& state) const;
   [[nodiscard]] AnimationSample sample_state(const State& state, std::uint64_t now_us) const;
   [[nodiscard]] float presence_progress(const State& state, std::uint64_t now_us, bool fade = false) const;
   [[nodiscard]] std::uint32_t presence_duration(const State& state, bool fade = false) const;
   void prune(std::uint64_t now_us);
 
   AnimationConfig config_;
+  std::array<AnimationCurve, kAnimationKinds> curves_{};
+  std::optional<std::uint64_t> reflow_started_us_;
   std::unordered_map<std::uint64_t, State> states_;
   std::optional<std::pair<int, std::uint64_t>> tag_transition_;
 };

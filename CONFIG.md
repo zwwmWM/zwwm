@@ -392,6 +392,11 @@ continues to use compositor-managed window geometry.
 
 ## Animations
 
+Configs written for 1.2 keep working. To move an older `animations` block to
+the per-animation sections and named curves described below, run
+`zwwm-migrate-config [--dry-run] [FILE]`. It needs Python 3, migrates imported
+files too and keeps each original as `FILE.bak`.
+
 ```zw
 animations = {
   enabled = true
@@ -458,6 +463,96 @@ briefly entering a close/open animation. Camera motion changes geometry only.
 
 User-driven window moves and resizes snap immediately even when `resize` is
 enabled. Open, close, fullscreen, and tag transitions remain animated.
+
+### Curves
+
+Named curves are declared in `curves` and picked per animation. `curve` sets
+the curve for every animation that does not pick its own. The built-in names
+are `default` (the `cubic-bezier` above) and `linear`.
+
+```zw
+animations = {
+  enabled = true
+  curve = "smooth"
+  curves = {
+    smooth = { type = "bezier" x1 = 0.22 y1 = 0 x2 = 0.3 y2 = 1 }
+    overshot = { type = "bezier" x1 = 0.05 y1 = 0.9 x2 = 0.1 y2 = 1.1 }
+    pop = { type = "back" overshoot = 0.12 }
+    wobbly = { type = "spring" stiffness = 260 damping = 14 mass = 1.0 }
+    jelly = { type = "elastic" oscillations = 3 damping = 6 }
+    ball = { type = "bounce" bounces = 2 damping = 4 }
+  }
+  open = { curve = "pop" duration-ms = 260 }
+  close = { curve = "smooth" duration-ms = 180 enabled = true }
+  move = { curve = "wobbly" duration-ms = 450 }
+  fade = { curve = "linear" duration-ms = 160 }
+  tag = { curve = "overshot" duration-ms = 380 }
+}
+```
+
+| Type | Fields | Shape |
+|---|---|---|
+| `bezier` | `x1`, `x2` `0..1`; `y1`, `y2` `-1..2` | Cubic Bézier; `y` above 1 overshoots, below 0 pulls back first |
+| `back` | `overshoot` `0..1` (default `0.1`) | Passes the target by `overshoot` once, then settles |
+| `elastic` | `oscillations` `1..20` (3), `damping` `0..50` (6) | Swings around the target, shrinking each time |
+| `bounce` | `bounces` `1..20` (2), `damping` `0..50` (4) | Hits the target and bounces back short of it |
+| `spring` | `stiffness` (200), `damping` (18), `mass` (1.0) | Spring physics; less damping means more overshoot |
+| `path` | `points`: 1 to 32 points | Any shape, drawn as joined lines and Bézier segments |
+
+Bézier points take decimals (`0.25`) or whole numbers (`0`, `1`). A spring is
+stretched so it settles at the end of the animation's duration, so springs
+usually want a longer duration than a Bézier.
+
+A `path` starts at `x = 0, y = 0` and runs through each point in turn; `x` is
+time and `y` is progress. A point with only `x` and `y` is reached by a
+straight line. A point that also has `x1`, `y1`, `x2` and `y2` is reached by a
+cubic Bézier with those two control points, like an SVG `C` command. Each
+point's `x` must be larger than the one before, control points' `x` must lie
+between the two points they join, every `y` is `-1..2`, and the last point
+must be `x = 1, y = 1`.
+
+```zw
+animations = {
+  enabled = true
+  curves = {
+    wobble = {
+      type = "path"
+      points = [
+        { x = 0.35 y = 1.15 x1 = 0.1 y1 = 0.6 x2 = 0.2 y2 = 1.2 },
+        { x = 0.6 y = 0.96 },
+        { x = 1 y = 1 x1 = 0.75 y1 = 0.96 x2 = 0.85 y2 = 1 }
+      ]
+    }
+  }
+  move = { curve = "wobble" }
+}
+```
+
+`open`, `close`, `move`, `fade` and `tag` each take `curve` and
+`duration-ms`; `open`, `close` and `move` also take `enabled`, which is the
+same switch as `open-window`, `close` and `resize`. `close = false` still
+works. The overview zoom keeps its own easing.
+
+### Close reflow
+
+```zw
+animations = {
+  enabled = true
+  close-reflow = "scale"
+}
+```
+
+| Field | Default | Range |
+|---|---:|---:|
+| `close-reflow` | `"slide"` | `"slide"` or `"scale"` |
+
+When a window closes, `slide` animates each remaining window on its own.
+With `scale`, every remaining window moves its position and
+size together from where it is now to its new place, on the `move` curve and
+duration, with its content stretched to fit, so a window that only grows into
+the freed space stays anchored at the edge it keeps. All windows in one close
+finish together: a window that reflows later in the same close starts from
+where it is and catches up with the rest.
 
 ## Layout
 

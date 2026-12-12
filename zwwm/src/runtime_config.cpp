@@ -137,6 +137,139 @@ bool dimension(const lang::Value::Object& object, std::string_view name, std::ui
   return true;
 }
 
+void parse_curve(const lang::Value::Object& object, const std::string& prefix,
+                 const std::unordered_map<std::string, std::string>& variables,
+                 AnimationCurve& curve, lang::SourceLocation location,
+                 std::vector<lang::Diagnostic>& diagnostics) {
+  const auto* type_value = lang::find_field(object, "type");
+  const auto* type = type_value == nullptr ? nullptr : resolved_string(*type_value, variables);
+  if (type == nullptr) {
+    error(diagnostics, location, prefix + ".type must be bezier, back, elastic, bounce, spring or path");
+    return;
+  }
+  if (*type == "bezier") curve.kind = AnimationCurveKind::bezier;
+  else if (*type == "back") curve.kind = AnimationCurveKind::back;
+  else if (*type == "elastic") curve.kind = AnimationCurveKind::elastic;
+  else if (*type == "bounce") { curve.kind = AnimationCurveKind::bounce; curve.oscillations = 2; curve.damping = 4; }
+  else if (*type == "spring") { curve.kind = AnimationCurveKind::spring; curve.damping = 18; }
+  else if (*type == "path") curve.kind = AnimationCurveKind::path;
+  else {
+    error(diagnostics, location, prefix + ".type must be bezier, back, elastic, bounce, spring or path");
+    return;
+  }
+  const auto number = [&](const std::string& name, std::int64_t minimum, std::int64_t maximum, auto& target) {
+    const auto* value = lang::find_field(object, name);
+    if (value == nullptr) return;
+    const auto* integer = lang::as_integer(*value);
+    if (integer == nullptr || *integer < minimum || *integer > maximum)
+      error(diagnostics, value->location, prefix + "." + name + " must be from " +
+                std::to_string(minimum) + " to " + std::to_string(maximum));
+    else target = static_cast<std::remove_reference_t<decltype(target)>>(*integer);
+  };
+  switch (curve.kind) {
+    case AnimationCurveKind::bezier:
+      for (const auto& [name, target, low] : {std::tuple{"x1", &curve.x1_per_mille, 0}, std::tuple{"y1", &curve.y1_per_mille, -1},
+                                              std::tuple{"x2", &curve.x2_per_mille, 0}, std::tuple{"y2", &curve.y2_per_mille, -1}}) {
+        const bool x = name[0] == 'x';
+        std::int32_t whole = 0;
+        if (lang::find_field(object, name) != nullptr) {
+          number(name, low, x ? 1 : 2, whole);
+          *target = whole * 1000;
+        }
+        number(std::string(name) + "-per-mille", low * 1000, x ? 1000 : 2000, *target);
+      }
+      break;
+    case AnimationCurveKind::back:
+      number("overshoot-per-mille", 0, 1000, curve.overshoot_per_mille);
+      break;
+    case AnimationCurveKind::elastic:
+      number("oscillations", 1, 20, curve.oscillations);
+      number("damping", 0, 50, curve.damping);
+      break;
+    case AnimationCurveKind::bounce:
+      number("bounces", 1, 20, curve.oscillations);
+      number("damping", 0, 50, curve.damping);
+      break;
+    case AnimationCurveKind::spring:
+      number("stiffness", 1, 100000, curve.stiffness);
+      number("damping", 0, 100000, curve.damping);
+      number("mass-per-mille", 1, 100000, curve.mass_per_mille);
+      if (const auto* mass = lang::find_field(object, "mass"); mass != nullptr) {
+        std::uint32_t whole = 1;
+        number("mass", 1, 100, whole);
+        curve.mass_per_mille = whole * 1000U;
+      }
+      break;
+    case AnimationCurveKind::path: {
+      const auto* points_value = lang::find_field(object, "points");
+      const auto* points = points_value == nullptr ? nullptr : lang::as_array(*points_value);
+      if (points == nullptr || points->values.empty() || points->values.size() > 32) {
+        error(diagnostics, points_value == nullptr ? location : points_value->location,
+              prefix + ".points must be a list of 1 to 32 points");
+        return;
+      }
+      std::int32_t previous_x = 0;
+      for (std::size_t index = 0; index < points->values.size(); ++index) {
+        const auto& item = points->values[index];
+        const auto here = prefix + ".points[" + std::to_string(index) + "]";
+        const auto* fields = lang::as_object(item);
+        if (fields == nullptr) {
+          error(diagnostics, item.location, here + " must be an object with x and y");
+          return;
+        }
+        const auto coordinate = [&](const char* name, std::int32_t low, std::int32_t high, std::int32_t& target,
+                                    const std::string& range) {
+          const auto* whole = lang::find_field(*fields, name);
+          const auto* fraction = lang::find_field(*fields, std::string(name) + "-per-mille");
+          const auto* value = whole != nullptr ? whole : fraction;
+          if (value == nullptr) return false;
+          const auto* integer = lang::as_integer(*value);
+          const std::int64_t scaled = integer == nullptr ? 0 : whole != nullptr ? *integer * 1000 : *integer;
+          if (integer == nullptr || scaled < low || scaled > high) {
+            error(diagnostics, value->location, here + "." + name + " must be " + range);
+            return false;
+          }
+          target = static_cast<std::int32_t>(scaled);
+          return true;
+        };
+        AnimationPathPoint point;
+        const std::string y_range = "from -1 to 2";
+        if (!coordinate("x", 0, 1000, point.x_per_mille, "from 0 to 1") ||
+            !coordinate("y", -1000, 2000, point.y_per_mille, y_range)) {
+          const auto missing = [&](const char* name) {
+            return lang::find_field(*fields, name) == nullptr &&
+                   lang::find_field(*fields, std::string(name) + "-per-mille") == nullptr;
+          };
+          if (missing("x") || missing("y")) error(diagnostics, item.location, here + " needs x and y");
+          return;
+        }
+        if (point.x_per_mille <= previous_x) {
+          error(diagnostics, item.location, here + ".x must be greater than the previous point's x");
+          return;
+        }
+        int controls = 0;
+        const std::string x_range = "between the previous point's x and this point's x";
+        controls += coordinate("x1", previous_x, point.x_per_mille, point.x1_per_mille, x_range);
+        controls += coordinate("y1", -1000, 2000, point.y1_per_mille, y_range);
+        controls += coordinate("x2", previous_x, point.x_per_mille, point.x2_per_mille, x_range);
+        controls += coordinate("y2", -1000, 2000, point.y2_per_mille, y_range);
+        int present = 0;
+        for (const char* name : {"x1", "y1", "x2", "y2"})
+          present += lang::find_field(*fields, name) != nullptr ||
+                     lang::find_field(*fields, std::string(name) + "-per-mille") != nullptr;
+        if (present != 0 && present != 4) error(diagnostics, item.location, here + " needs all four of x1, y1, x2 and y2");
+        if (present != controls || (present != 0 && present != 4)) return;
+        point.cubic = controls == 4;
+        previous_x = point.x_per_mille;
+        curve.path.push_back(point);
+      }
+      if (curve.path.back().x_per_mille != 1000 || curve.path.back().y_per_mille != 1000)
+        error(diagnostics, points->values.back().location, prefix + ".points must end at x = 1, y = 1");
+      break;
+    }
+  }
+}
+
 bool decode_color(std::string_view text, Color& color) {
   if (text.size() != 7 && text.size() != 9) return false;
   if (text.front() != '#') return false;
@@ -1049,7 +1182,7 @@ RuntimeConfigResult compile_runtime_config(const lang::Config& parsed) {
     } else {
       const auto boolean = [&](std::string_view name, bool& target) {
         const auto* value = lang::find_field(*object, name);
-        if (value == nullptr) return;
+        if (value == nullptr || (name == "close" && lang::as_object(*value) != nullptr)) return;
         const auto* enabled = lang::as_boolean(*value);
         if (enabled == nullptr) error(result.diagnostics, item->location, "animations." + std::string(name) + " must be a boolean");
         else target = *enabled;
@@ -1129,6 +1262,70 @@ RuntimeConfigResult compile_runtime_config(const lang::Config& parsed) {
           point("x2", mutable_config->animations.bezier_x2_per_mille);
           point("y2", mutable_config->animations.bezier_y2_per_mille);
         }
+      }
+      auto& animations = mutable_config->animations;
+      if (const auto* value = lang::find_field(*object, "close-reflow")) {
+        const auto* mode = resolved_string(*value, variables);
+        if (mode != nullptr && *mode == "slide") animations.close_reflow = CloseReflow::slide;
+        else if (mode != nullptr && *mode == "scale") animations.close_reflow = CloseReflow::scale;
+        else error(result.diagnostics, value->location, "animations.close-reflow must be slide or scale");
+      }
+      if (const auto* value = lang::find_field(*object, "curves")) {
+        const auto* curves = lang::as_object(*value);
+        if (curves == nullptr) error(result.diagnostics, value->location, "animations.curves must be an object");
+        for (std::size_t index = 0; curves != nullptr && index < curves->names.size(); ++index) {
+          const auto& name = curves->names[index];
+          const auto prefix = "animations.curves." + name;
+          const auto* definition = lang::as_object(curves->values[index]);
+          if (name == "default" || name == "linear")
+            error(result.diagnostics, curves->values[index].location, prefix + " is a built-in curve name");
+          else if (definition == nullptr)
+            error(result.diagnostics, curves->values[index].location, prefix + " must be an object");
+          else {
+            NamedAnimationCurve named{name, {}};
+            parse_curve(*definition, prefix, variables, named.curve, curves->values[index].location, result.diagnostics);
+            animations.curves.push_back(std::move(named));
+          }
+        }
+      }
+      const auto curve_name = [&](const lang::Value& value, const std::string& field, std::string& target) {
+        const auto* name = resolved_string(value, variables);
+        if (name == nullptr || !animations.find_curve(*name))
+          error(result.diagnostics, value.location, field + " must name a curve in animations.curves, default or linear");
+        else target = *name;
+      };
+      if (const auto* value = lang::find_field(*object, "curve")) curve_name(*value, "animations.curve", animations.curve);
+      struct KindSection { const char* name; AnimationKind kind; bool* enabled; std::uint32_t* duration; };
+      const KindSection sections[] = {
+          {"open", AnimationKind::open, &animations.open_window, &animations.open_duration_ms},
+          {"close", AnimationKind::close, &animations.close, &animations.close_duration_ms},
+          {"move", AnimationKind::move, &animations.resize, &animations.move_duration_ms},
+          {"fade", AnimationKind::fade, nullptr, &animations.fade_duration_ms},
+          {"tag", AnimationKind::tag, nullptr, &animations.tag_duration_ms},
+      };
+      for (const auto& section : sections) {
+        const auto* value = lang::find_field(*object, section.name);
+        const auto* fields = value == nullptr ? nullptr : lang::as_object(*value);
+        if (fields == nullptr) {
+          if (value != nullptr && std::string_view(section.name) != "close")
+            error(result.diagnostics, value->location, "animations." + std::string(section.name) + " must be an object");
+          continue;
+        }
+        const auto prefix = "animations." + std::string(section.name);
+        if (const auto* enabled = lang::find_field(*fields, "enabled")) {
+          const auto* flag = lang::as_boolean(*enabled);
+          if (section.enabled == nullptr || flag == nullptr)
+            error(result.diagnostics, enabled->location, prefix + ".enabled is not available here or is not a boolean");
+          else *section.enabled = *flag;
+        }
+        if (const auto* duration = lang::find_field(*fields, "duration-ms")) {
+          const auto* integer = lang::as_integer(*duration);
+          if (integer == nullptr || *integer < 0 || *integer > 10000)
+            error(result.diagnostics, duration->location, prefix + ".duration-ms must be an integer from 0 to 10000");
+          else *section.duration = static_cast<std::uint32_t>(*integer);
+        }
+        if (const auto* curve = lang::find_field(*fields, "curve"))
+          curve_name(*curve, prefix + ".curve", animations.kind_curves[static_cast<std::size_t>(section.kind)]);
       }
     }
   }

@@ -79,7 +79,7 @@ void AccessPortal::show(std::unique_ptr<Pending> pending, const std::string& han
     Pending& current = *found->second;
     std::string heading = current.subtitle;
     if (heading.empty()) heading = current.app_id.empty() ? current.title : current.app_id + " requests access";
-    zwui::dialog(
+    const vw::Widget card = zwui::dialog(
         ui, {.width = 440.0F, .title = heading, .body = current.body},
         [&current](vw::Ui& ui) {
           std::vector<vw::Widget> content;
@@ -95,8 +95,8 @@ void AccessPortal::show(std::unique_ptr<Pending> pending, const std::string& han
       if (key.name == "Escape") { complete(id, 1); return true; }
       return false;
     });
-    ui.toplevel({.refresh_interval = 30.0, .title = current.title.empty() ? "Permission request" : current.title,
-                 .app_id = "xdg-desktop-portal-zwwm", .on_close = [this, id] { complete(id, 1); }});
+    zwui::fixed_toplevel(ui, {.refresh_interval = 30.0, .title = current.title.empty() ? "Permission request" : current.title,
+                              .app_id = "xdg-desktop-portal-zwwm", .on_close = [this, id] { complete(id, 1); }}, card);
   });
 }
 
