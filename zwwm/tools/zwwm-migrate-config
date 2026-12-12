@@ -270,14 +270,16 @@ def top_level_blocks(source):
         text.i += 1
         text.skip_space()
         value_start = text.i
-        text.skip_value()
+        if text.peek() not in (",", "\n", ""):
+            text.skip_value()
         while True:
             save = text.i
             text.skip_space(newlines=False)
             if text.peek() == ",":
                 text.i += 1
                 text.skip_space(newlines=False)
-                text.skip_value()
+                if text.peek() not in (",", "\n", ""):
+                    text.skip_value()
             else:
                 text.i = save
                 break

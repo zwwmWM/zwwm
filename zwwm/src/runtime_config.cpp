@@ -5,6 +5,7 @@
 #include <xkbcommon/xkbcommon.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <charconv>
 #include <cctype>
 #include <cstdio>
@@ -1394,6 +1395,7 @@ RuntimeConfigResult load_runtime_config_file(const std::string& path) {
   const auto parsed = lang::parse_config_file(path);
   RuntimeConfigResult result;
   result.diagnostics = parsed.diagnostics;
+  result.source_paths = parsed.source_paths;
   if (!parsed.ok()) return result;
   const auto validation = validate_runtime_config(parsed.config);
   result.diagnostics.insert(result.diagnostics.end(), validation.diagnostics.begin(), validation.diagnostics.end());
@@ -1531,43 +1533,69 @@ std::string format_runtime_config_error(const std::string& path,
          std::to_string(item->location.column) + ": " + item->message;
 }
 
+constexpr std::uint32_t kConfigWatchEvents = IN_CLOSE_WRITE | IN_MODIFY | IN_ATTRIB | IN_CREATE | IN_DELETE |
+                                             IN_MOVED_FROM | IN_MOVED_TO | IN_DELETE_SELF | IN_MOVE_SELF |
+                                             IN_ONLYDIR;
+constexpr std::uint32_t kConfigReloadDelayMs = 100;
+
+static void add_watch_source(std::vector<std::filesystem::path>& sources, const std::string& source) {
+  if (source.empty()) return;
+  std::error_code error;
+  auto path = std::filesystem::absolute(source, error).lexically_normal();
+  if (!error && std::find(sources.begin(), sources.end(), path) == sources.end()) sources.push_back(std::move(path));
+}
+
+static std::vector<std::filesystem::path> watch_sources(const std::string& path,
+                                                        const std::vector<std::string>& files,
+                                                        const RuntimeConfig* config) {
+  std::vector<std::filesystem::path> sources;
+  add_watch_source(sources, path);
+  for (const auto& file : files) add_watch_source(sources, file);
+  if (config != nullptr) {
+    for (const auto& shader : config->shaders) {
+      add_watch_source(sources, shader.source);
+      for (const auto& pass : shader.passes) add_watch_source(sources, pass.source);
+    }
+    add_watch_source(sources, config->overview_backdrop_image);
+  }
+  return sources;
+}
+
 ConfigReloader::ConfigReloader(::zwayland::server::EventLoop* event_loop, std::string path,
                                std::shared_ptr<const RuntimeConfig> initial, Apply apply, void* data,
                                Error error)
     : event_loop_(event_loop), path_(std::move(path)), config_(std::move(initial)), apply_(apply),
-      error_(error), data_(data) {
-  const std::filesystem::path file(path_);
-  directory_ = file.parent_path().empty() ? "." : file.parent_path().string();
-  basename_ = file.filename().string();
-}
+      error_(error), data_(data) {}
 
 ConfigReloader::~ConfigReloader() {
   if (source_ >= 0) event_loop_->remove(source_);
+  if (timer_ >= 0) event_loop_->remove(timer_);
 }
 
 bool ConfigReloader::start() {
-  if (event_loop_ == nullptr || basename_.empty() || config_ == nullptr || apply_ == nullptr) {
+  if (event_loop_ == nullptr || path_.empty() || config_ == nullptr || apply_ == nullptr) {
     last_error_ = "configuration watcher is not initialized";
     return false;
   }
   fd_.reset(inotify_init1(IN_NONBLOCK | IN_CLOEXEC));
-  const auto watch_directory = std::filesystem::exists(directory_)
-                                   ? std::filesystem::path(directory_)
-                                   : std::filesystem::path(directory_).parent_path();
-  watching_config_directory_ = watch_directory == std::filesystem::path(directory_);
-  if (!fd_ || watch_directory.empty() ||
-      inotify_add_watch(fd_.get(), watch_directory.c_str(), IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE | IN_DELETE) < 0) {
+  if (fd_) watch(watch_sources(path_, lang::parse_config_file(path_).source_paths, config_.get()));
+  if (!fd_ || directories_.empty()) {
     last_error_ = "could not watch configuration directory";
+    directories_.clear();
     fd_.reset();
     return false;
   }
   try {
+    timer_ = event_loop_->add_timer([this]() { reload(); });
     source_ = event_loop_->add_fd(fd_.get(), EPOLLIN | EPOLLERR | EPOLLHUP,
                                   [this](int fd, int mask) {
                                     return on_inotify(fd, static_cast<std::uint32_t>(mask), this) != 0;
                                   });
   } catch (const std::exception&) {
     last_error_ = "could not register configuration watcher";
+    if (timer_ >= 0) event_loop_->remove(timer_);
+    timer_ = -1;
+    directories_.clear();
     fd_.reset();
     return false;
   }
@@ -1576,55 +1604,96 @@ bool ConfigReloader::start() {
 
 const std::string& ConfigReloader::last_error() const { return last_error_; }
 
+void ConfigReloader::watch(std::vector<std::filesystem::path> sources) {
+  sources_.clear();
+  for (auto& source : sources)
+    if (std::find(sources_.begin(), sources_.end(), source) == sources_.end()) sources_.push_back(std::move(source));
+  files_.clear();
+  std::vector<std::filesystem::path> directories;
+  const auto add_file = [&](const std::filesystem::path& file) {
+    if (std::find(files_.begin(), files_.end(), file) != files_.end()) return false;
+    files_.push_back(file);
+    std::error_code error;
+    auto parent = file.parent_path();
+    while (!parent.empty() && !std::filesystem::is_directory(parent, error)) {
+      const auto next = parent.parent_path();
+      if (next == parent) break;
+      parent = next;
+    }
+    if (!parent.empty() && std::find(directories.begin(), directories.end(), parent) == directories.end())
+      directories.push_back(parent);
+    return true;
+  };
+  std::vector<std::filesystem::path> pending = sources_;
+  for (std::size_t index = 0; index < pending.size() && index < 256; ++index) {
+    const auto file = pending[index];
+    if (!add_file(file)) continue;
+    std::error_code error;
+    for (auto parent = file.parent_path(); parent.has_relative_path(); parent = parent.parent_path())
+      if (std::filesystem::is_symlink(parent, error)) add_file(parent);
+    if (std::filesystem::is_symlink(file, error)) {
+      const auto target = std::filesystem::read_symlink(file, error);
+      if (!error) pending.push_back((file.parent_path() / target).lexically_normal());
+    }
+  }
+  std::map<int, std::vector<std::filesystem::path>> watched;
+  for (const auto& directory : directories) {
+    const int id = inotify_add_watch(fd_.get(), directory.c_str(), kConfigWatchEvents);
+    if (id >= 0) watched[id].push_back(directory);
+  }
+  for (const auto& [id, paths] : directories_)
+    if (!watched.contains(id)) inotify_rm_watch(fd_.get(), id);
+  directories_ = std::move(watched);
+}
+
 int ConfigReloader::on_inotify(int fd, std::uint32_t mask, void* data) {
   auto* reloader = static_cast<ConfigReloader*>(data);
   if ((mask & (EPOLLERR | EPOLLHUP)) != 0) { reloader->last_error_ = "configuration watcher stopped"; return 0; }
-  alignas(inotify_event) char bytes[4096];
-  bool relevant = false;
-  for (ssize_t count; (count = read(fd, bytes, sizeof(bytes))) > 0;) {
+  alignas(inotify_event) char bytes[16384];
+  bool changed = false;
+  for (;;) {
+    const ssize_t count = read(fd, bytes, sizeof(bytes));
+    if (count < 0 && errno == EINTR) continue;
+    if (count <= 0) break;
     for (char* cursor = bytes; cursor < bytes + count;) {
       const auto* event = reinterpret_cast<const inotify_event*>(cursor);
-      if (event->len != 0) {
-        if (reloader->watching_config_directory_ && reloader->basename_ == event->name) {
-          relevant = true;
-        } else if (!reloader->watching_config_directory_ &&
-                   std::filesystem::path(reloader->directory_).filename() == event->name) {
-          const int watch = inotify_add_watch(fd, reloader->directory_.c_str(),
-                                              IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE | IN_DELETE);
-          if (watch >= 0) {
-            reloader->watching_config_directory_ = true;
-            relevant = std::filesystem::exists(reloader->path_);
-          }
-        }
-      }
       cursor += sizeof(inotify_event) + event->len;
+      if ((event->mask & IN_Q_OVERFLOW) != 0) { changed = true; continue; }
+      const auto found = reloader->directories_.find(event->wd);
+      if (found == reloader->directories_.end()) continue;
+      for (const auto& directory : found->second) {
+        const auto path = event->len != 0 ? directory / event->name : directory;
+        const auto prefix = path.string() + "/";
+        for (const auto& file : reloader->files_)
+          if (file == path || file.string().starts_with(prefix)) changed = true;
+      }
     }
   }
-  if (relevant && !reloader->pending_) {
-    reloader->pending_ = true;
-    reloader->event_loop_->add_idle([reloader]() { reload_idle(reloader); });
+  if (changed) {
+    reloader->watch(reloader->sources_);
+    reloader->event_loop_->update_timer(reloader->timer_, kConfigReloadDelayMs);
   }
   return 1;
 }
 
-void ConfigReloader::reload_idle(void* data) {
-  auto* reloader = static_cast<ConfigReloader*>(data);
-  reloader->pending_ = false;
-  reloader->reload();
-}
-
 void ConfigReloader::reload() {
   auto next = load_runtime_config_file(path_);
+  auto sources = watch_sources(path_, next.source_paths, next.config.get());
   if (!next.ok()) {
+    sources.insert(sources.end(), sources_.begin(), sources_.end());
+    watch(std::move(sources));
     print_diagnostics(path_, next.diagnostics);
     std::fprintf(stderr, "zwwm: configuration reload failed\n");
     if (error_ != nullptr) error_(data_, format_runtime_config_error(path_, next.diagnostics));
     return;
   }
   if (!apply_(data_, next.config)) {
+    sources.insert(sources.end(), sources_.begin(), sources_.end());
+    watch(std::move(sources));
     std::fprintf(stderr, "zwwm: configuration reload rejected\n");
     return;
   }
+  watch(std::move(sources));
   config_ = std::move(next.config);
   std::fprintf(stderr, "zwwm: configuration reloaded\n");
 }

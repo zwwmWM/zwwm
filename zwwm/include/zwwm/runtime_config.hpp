@@ -8,6 +8,8 @@
 
 #include <array>
 #include <cstdint>
+#include <filesystem>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -242,6 +244,7 @@ class RuntimeConfig {
 struct RuntimeConfigResult {
   std::shared_ptr<const RuntimeConfig> config;
   std::vector<lang::Diagnostic> diagnostics;
+  std::vector<std::string> source_paths;
 
   [[nodiscard]] bool ok() const;
 };
@@ -279,21 +282,21 @@ class ConfigReloader {
 
  private:
   static int on_inotify(int fd, std::uint32_t mask, void* data);
-  static void reload_idle(void* data);
+  void watch(std::vector<std::filesystem::path> sources);
   void reload();
 
   ::zwayland::server::EventLoop* event_loop_ = nullptr;
   int source_ = -1;
+  int timer_ = -1;
   std::string path_;
-  std::string directory_;
-  std::string basename_;
-  bool watching_config_directory_ = false;
+  std::vector<std::filesystem::path> sources_;
+  std::vector<std::filesystem::path> files_;
+  std::map<int, std::vector<std::filesystem::path>> directories_;
   std::shared_ptr<const RuntimeConfig> config_;
   Apply apply_ = nullptr;
   Error error_ = nullptr;
   void* data_ = nullptr;
   UniqueFd fd_;
-  bool pending_ = false;
   std::string last_error_;
 };
 
