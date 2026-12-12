@@ -1,0 +1,4 @@
+-- expect: animations.curves.half.points must end at x = 1, y = 1
+animations = {
+  curves = { half = { type = "path" points = [ { x = 0.5 y = 1 } ] } }
+}

@@ -136,6 +136,7 @@ target_compile_options(zwwm-demo-plugin PRIVATE -Wall -Wextra -Wpedantic -Werror
 install(TARGETS zwwm-demo-plugin LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}/zwwm/plugins")
 install(FILES include/zwwm/plugin.hpp DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/zwwm")
 install(PROGRAMS "${CMAKE_SOURCE_DIR}/zwwm-session" DESTINATION "${CMAKE_INSTALL_BINDIR}")
+install(PROGRAMS tools/zwwm-migrate-config DESTINATION "${CMAKE_INSTALL_BINDIR}")
 install(FILES data/config.zw DESTINATION "${CMAKE_INSTALL_FULL_SYSCONFDIR}/xdg/zwwm")
 install(FILES data/background.png DESTINATION "${CMAKE_INSTALL_FULL_SYSCONFDIR}/xdg/zwwm/background")
 install(DIRECTORY data/shaders/ DESTINATION "${CMAKE_INSTALL_FULL_SYSCONFDIR}/xdg/zwwm/shaders")

@@ -2,12 +2,14 @@
 
 #include "zwwm-ui/theme.hpp"
 
+#include <vw/host.hpp>
 #include <vw/icon.hpp>
 #include <vw/text.hpp>
 
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdint>
 #include <memory>
 
 namespace zwui {
@@ -176,6 +178,22 @@ vw::Widget dialog(vw::Ui& ui, const DialogFrame& frame, const WidgetsBuilder& co
   ui.scene().rectangles[card.begin].height = body.height + 2 * pad;
   ui.move(body, pad, pad);
   return vw::Widget{.begin = card.begin, .end = body.end, .width = frame.width, .height = body.height + 2 * pad};
+}
+
+void fixed_toplevel(vw::Ui& ui, vw::ToplevelProps props, float width, float height) {
+  const auto pixels = [](float value) {
+    return static_cast<std::uint32_t>(std::clamp(std::ceil(value), 1.0F, 8192.0F));
+  };
+  const std::uint32_t fixed_width = pixels(width);
+  const std::uint32_t fixed_height = pixels(height);
+  vw::set_toplevel_size(fixed_width, fixed_height);
+  props.width = static_cast<float>(fixed_width);
+  props.height = static_cast<float>(fixed_height);
+  ui.toplevel(props);
+}
+
+void fixed_toplevel(vw::Ui& ui, vw::ToplevelProps props, const vw::Widget& content) {
+  fixed_toplevel(ui, std::move(props), content.width, content.height);
 }
 
 }  // namespace zwui

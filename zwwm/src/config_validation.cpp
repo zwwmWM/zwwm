@@ -280,7 +280,8 @@ void validate_assignment(const Assignment& assignment, ValidationContext& contex
       return;
     }
     for (const char* name : {"enabled", "open-window", "resize", "close"}) {
-      if (const Value* value = find_field(*object, name); value != nullptr && !is_bool(*value)) {
+      if (const Value* value = find_field(*object, name);
+          value != nullptr && !is_bool(*value) && !(std::string_view(name) == "close" && is_object(*value))) {
         context.error(value->location,
                          std::string("animations.") + name + " must be a boolean");
       }
@@ -358,12 +359,42 @@ void validate_assignment(const Assignment& assignment, ValidationContext& contex
                             "animations.cubic-bezier");
       }
     }
-    constexpr std::array<std::string_view, 21> animation_fields = {
+    for (const char* name : {"open", "close", "move", "fade", "tag"}) {
+      const Value* value = find_field(*object, name);
+      if (value == nullptr || !is_object(*value)) continue;
+      constexpr std::array<std::string_view, 3> section_fields = {"enabled", "duration-ms", "curve"};
+      warn_unknown_fields(std::get<Value::Object>(value->data), section_fields, context, value->location,
+                          std::string("animations.") + name);
+    }
+    if (const Value* value = find_field(*object, "curves"); value != nullptr && is_object(*value)) {
+      const auto& curves = std::get<Value::Object>(value->data);
+      for (std::size_t index = 0; index < curves.names.size(); ++index) {
+        if (!is_object(curves.values[index])) continue;
+        constexpr std::array<std::string_view, 17> curve_fields = {
+            "type", "x1", "y1", "x2", "y2", "x1-per-mille", "y1-per-mille", "x2-per-mille", "y2-per-mille",
+            "overshoot-per-mille", "oscillations", "bounces", "damping", "stiffness", "mass", "mass-per-mille",
+            "points"};
+        const auto& curve = std::get<Value::Object>(curves.values[index].data);
+        warn_unknown_fields(curve, curve_fields, context, curves.values[index].location,
+                            "animations.curves." + curves.names[index]);
+        const Value* points = find_field(curve, "points");
+        if (points == nullptr || !std::holds_alternative<Value::Array>(points->data)) continue;
+        constexpr std::array<std::string_view, 12> point_fields = {
+            "x", "y", "x1", "y1", "x2", "y2", "x-per-mille", "y-per-mille",
+            "x1-per-mille", "y1-per-mille", "x2-per-mille", "y2-per-mille"};
+        for (const Value& point : std::get<Value::Array>(points->data).values)
+          if (is_object(point))
+            warn_unknown_fields(std::get<Value::Object>(point.data), point_fields, context, point.location,
+                                "animations.curves." + curves.names[index] + ".points");
+      }
+    }
+    constexpr std::array<std::string_view, 28> animation_fields = {
         "enabled", "duration-ms", "open-duration-ms", "close-duration-ms", "move-duration-ms", "fade-duration-ms",
         "tag-duration-ms", "spring", "cubic-bezier", "open-window",
         "resize", "close", "open-scale-per-mille", "close-scale-per-mille", "open-offset-px",
         "close-offset-px", "tag-scale-per-mille", "tag-parallax-per-mille", "tag-fade-per-mille",
-        "tag-transition-axis", "overview-duration-ms"};
+        "tag-transition-axis", "overview-duration-ms", "close-reflow",
+        "curve", "curves", "open", "move", "fade", "tag"};
     warn_unknown_fields(*object, animation_fields, context, assignment.location, "animations");
     return;
   }

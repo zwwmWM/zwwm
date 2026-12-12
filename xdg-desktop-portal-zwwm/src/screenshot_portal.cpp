@@ -174,7 +174,7 @@ void ScreenshotPortal::confirm(std::uint64_t id) {
     Pending* shown = find(id);
     if (shown == nullptr) return;
     const std::string who = shown->app_id.empty() ? "An application" : shown->app_id;
-    zwui::dialog(
+    const vw::Widget card = zwui::dialog(
         ui, {.width = 560.0F, .title = "Share screenshot?", .body = who + " will receive this image."},
         [shown](vw::Ui& ui) {
           return std::vector<vw::Widget>{ui.image({.bitmap = shown->image, .width = 512.0F, .height = 300.0F,
@@ -191,8 +191,8 @@ void ScreenshotPortal::confirm(std::uint64_t id) {
       if (key.name == "Return") { share(id); return true; }
       return false;
     });
-    ui.toplevel({.refresh_interval = 30.0, .title = "Screenshot", .app_id = "xdg-desktop-portal-zwwm",
-                 .on_close = [this, id] { complete(id, 1); }});
+    zwui::fixed_toplevel(ui, {.refresh_interval = 30.0, .title = "Screenshot", .app_id = "xdg-desktop-portal-zwwm",
+                              .on_close = [this, id] { complete(id, 1); }}, card);
   });
 }
 

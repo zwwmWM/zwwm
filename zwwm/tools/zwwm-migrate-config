@@ -1,0 +1,368 @@
+#!/usr/bin/env python3
+"""Moves a zwwm 1.2 animations block to named curves and per-animation sections.
+
+Usage: zwwm-migrate-config [--dry-run] [FILE]
+
+FILE defaults to $XDG_CONFIG_HOME/zwwm/config.zw (or ~/.config/zwwm/config.zw).
+Imported files are migrated too. Each changed file is first copied to FILE.bak
+(FILE.bak.1, .2, ... if that exists). Running it again changes nothing.
+"""
+
+import os
+import re
+import shutil
+import sys
+from pathlib import Path
+
+KINDS = [
+    ("open", "open-window", "open-duration-ms"),
+    ("close", "close", "close-duration-ms"),
+    ("move", "resize", "move-duration-ms"),
+    ("fade", None, "fade-duration-ms"),
+    ("tag", None, "tag-duration-ms"),
+]
+LEGACY = {key for _, flag, duration in KINDS for key in (flag, duration) if key}
+CURVE_NAME = "classic"
+
+
+class Text:
+    def __init__(self, source, start=0, end=None):
+        self.s = source
+        self.i = start
+        self.end = len(source) if end is None else end
+
+    def peek(self, offset=0):
+        j = self.i + offset
+        return self.s[j] if j < self.end else ""
+
+    def skip_space(self, newlines=True):
+        while self.i < self.end and self.s[self.i] in (" \t\r\n" if newlines else " \t\r"):
+            self.i += 1
+
+    def comment(self):
+        if self.peek() == "-" and self.peek(1) == "-":
+            stop = self.s.find("\n", self.i, self.end)
+            stop = self.end if stop < 0 else stop
+            text = self.s[self.i:stop].rstrip()
+            self.i = stop
+            return text
+        return None
+
+    def skip_string(self):
+        self.i += 1
+        while self.i < self.end:
+            c = self.s[self.i]
+            self.i += 1
+            if c == "\\":
+                self.i += 1
+            elif c == '"':
+                return
+        raise ValueError("unterminated string")
+
+    def skip_value(self):
+        c = self.peek()
+        if c == '"':
+            self.skip_string()
+        elif c in "{[":
+            closing = {"{": "}", "[": "]"}
+            opening, stack = c, [closing[c]]
+            self.i += 1
+            while stack:
+                if self.i >= self.end:
+                    raise ValueError("unclosed " + opening)
+                c = self.s[self.i]
+                if c == '"':
+                    self.skip_string()
+                    continue
+                if c == "-" and self.peek(1) == "-":
+                    self.comment()
+                    continue
+                if c in closing:
+                    stack.append(closing[c])
+                elif c == stack[-1]:
+                    stack.pop()
+                self.i += 1
+        else:
+            match = re.compile(r"[^\s,{}\[\]\"]+").match(self.s, self.i, self.end)
+            if not match:
+                raise ValueError("expected a value at offset %d" % self.i)
+            self.i = match.end()
+
+
+def entries(source, start, end):
+    text = Text(source, start, end)
+    items = []
+    while True:
+        text.skip_space()
+        if text.i >= end:
+            return items
+        note = text.comment()
+        if note is not None:
+            items.append(["comment", note])
+            continue
+        match = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*").match(source, text.i, end)
+        if not match:
+            raise ValueError("expected a setting name near: " + source[text.i:text.i + 30])
+        key = match.group()
+        text.i = match.end()
+        text.skip_space()
+        if text.peek() != "=":
+            raise ValueError("expected = after " + key)
+        text.i += 1
+        text.skip_space()
+        value_start = text.i
+        text.skip_value()
+        value = source[value_start:text.i]
+        text.skip_space(newlines=False)
+        trailing = text.comment()
+        items.append(["entry", key, value, trailing])
+
+
+def inner(value):
+    return entries(value, 1, len(value) - 1) if value.startswith("{") else None
+
+
+def fields(value):
+    items = inner(value)
+    return None if items is None else {item[1]: item[2] for item in items if item[0] == "entry"}
+
+
+def decimal(per_mille):
+    number = int(per_mille)
+    text = ("%.3f" % (number / 1000)).rstrip("0").rstrip(".")
+    return "0" if text in ("", "-0") else text
+
+
+def bezier_curve(value):
+    points = fields(value)
+    if points is None:
+        return None
+    out = []
+    for name, default in (("x1", "0.22"), ("y1", "0"), ("x2", "0.3"), ("y2", "1")):
+        raw = points.get(name + "-per-mille")
+        if raw is not None:
+            if not re.fullmatch(r"-?\d+", raw):
+                return None
+            out.append((name, decimal(raw)))
+            continue
+        raw = points.get(name)
+        if raw is None:
+            out.append((name, default))
+        elif re.fullmatch(r"-?\d+\.\d+", raw):
+            out.append((name, raw))
+        elif re.fullmatch(r"-?\d+", raw):
+            out.append((name, decimal(raw)))
+        else:
+            return None
+    return "{ type = \"bezier\" " + " ".join("%s = %s" % pair for pair in out) + " }"
+
+
+def render_object(pairs):
+    return "{ " + " ".join("%s = %s" % pair for pair in pairs) + " }"
+
+
+def migrate_block(source, start, end, indent):
+    items = entries(source, start, end)
+    last = {}
+    for item in items:
+        if item[0] == "entry":
+            last[item[1]] = item[2]
+    sections = {kind: fields(last[kind]) for kind, _, _ in KINDS if kind in last and last[kind].startswith("{")}
+    legacy_close = "close" in last and not last["close"].startswith("{")
+    curve_refs = [f.get("curve", "") for f in sections.values() if f]
+    bezier = last.get("cubic-bezier")
+    converted = None
+    if bezier is not None and "curve" not in last and '"default"' not in curve_refs:
+        converted = bezier_curve(bezier)
+    if not (LEGACY & last.keys()) - ({"close"} if not legacy_close else set()) and converted is None:
+        return None
+
+    curve_name = CURVE_NAME
+    existing = fields(last["curves"]) if "curves" in last and last["curves"].startswith("{") else None
+    if "curves" in last and existing is None:
+        converted = None
+    while existing and curve_name in existing:
+        curve_name += "-1"
+
+    new_sections = {}
+    for kind, flag, duration in KINDS:
+        legacy = [(flag, "enabled"), (duration, "duration-ms")]
+        values = []
+        for key, field in legacy:
+            if key and key in last and not (key == "close" and not legacy_close):
+                values.append((field, last[key]))
+        if not values and kind not in sections:
+            continue
+        merged = dict(values)
+        current = sections.get(kind)
+        if current is not None:
+            merged.update(current)
+            pairs = [(k, v) for k, v in values if k not in current] + list(current.items())
+        else:
+            pairs = list(merged.items())
+        if values:
+            new_sections[kind] = render_object(pairs)
+
+    owner = {}
+    for kind, flag, duration in KINDS:
+        for key in (flag, duration, kind):
+            if key:
+                owner[key] = kind
+
+    pad = indent + "  "
+    for line in source[start:end].split("\n")[1:]:
+        if line.strip():
+            pad = re.match(r"[ \t]*", line).group()
+            break
+    lines = []
+    emitted = set()
+    for item in items:
+        if item[0] == "comment":
+            lines.append(pad + item[1])
+            continue
+        _, key, value, trailing = item
+        suffix = " " + trailing if trailing else ""
+        kind = owner.get(key)
+        if key == "close" and not legacy_close:
+            kind = "close"
+        if kind in new_sections and (key in LEGACY or key == kind):
+            if kind not in emitted:
+                emitted.add(kind)
+                lines.append("%s%s = %s%s" % (pad, kind, new_sections[kind], suffix))
+            elif trailing:
+                lines.append(pad + trailing)
+            continue
+        if key == "cubic-bezier" and converted is not None:
+            if "cubic-bezier" in emitted:
+                continue
+            emitted.add("cubic-bezier")
+            if existing is None:
+                lines.append("%scurves = { %s = %s }" % (pad, curve_name, converted))
+            lines.append('%scurve = "%s"%s' % (pad, curve_name, suffix))
+            continue
+        if key == "curves" and converted is not None and existing is not None:
+            body = value[:value.rfind("}")].rstrip()
+            added = "%s = %s" % (curve_name, converted)
+            value = body + "\n" + pad + "  " + added + "\n" + pad + "}" if "\n" in body else body + " " + added + " }"
+        lines.append("%s%s = %s%s" % (pad, key, value, suffix))
+    return "{\n" + "\n".join(lines) + "\n" + indent + "}"
+
+
+def top_level_blocks(source):
+    text = Text(source)
+    blocks = []
+    while True:
+        text.skip_space()
+        if text.i >= text.end:
+            return blocks
+        if text.comment() is not None:
+            continue
+        match = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*").match(source, text.i)
+        if not match:
+            raise ValueError("unexpected text near: " + source[text.i:text.i + 30])
+        key = match.group()
+        line_start = source.rfind("\n", 0, text.i) + 1
+        indent = re.match(r"[ \t]*", source[line_start:]).group()
+        text.i = match.end()
+        text.skip_space()
+        if text.peek() != "=":
+            raise ValueError("expected = after " + key)
+        text.i += 1
+        text.skip_space()
+        value_start = text.i
+        text.skip_value()
+        while True:
+            save = text.i
+            text.skip_space(newlines=False)
+            if text.peek() == ",":
+                text.i += 1
+                text.skip_space(newlines=False)
+                text.skip_value()
+            else:
+                text.i = save
+                break
+        blocks.append((key, value_start, text.i, indent))
+
+
+def imports(path, source):
+    found = []
+    for key, start, end, _ in top_level_blocks(source):
+        if key != "import":
+            continue
+        for raw in re.findall(r'"((?:[^"\\]|\\.)*)"', source[start:end]):
+            expanded = os.path.expandvars(raw.replace("\\$", "\0")).replace("\0", "$")
+            target = Path(expanded).expanduser()
+            found.append(target if target.is_absolute() else path.parent / target)
+    return found
+
+
+def migrate_file(path):
+    source = path.read_text()
+    result = source
+    for key, start, end, indent in reversed(top_level_blocks(source)):
+        if key != "animations" or not source[start:end].startswith("{"):
+            continue
+        replacement = migrate_block(source, start + 1, end - 1, indent)
+        if replacement is not None:
+            result = result[:start] + replacement + result[end:]
+    return source, result
+
+
+def backup_path(path):
+    candidate = path.with_name(path.name + ".bak")
+    number = 1
+    while candidate.exists():
+        candidate = path.with_name("%s.bak.%d" % (path.name, number))
+        number += 1
+    return candidate
+
+
+def main(argv):
+    if "-h" in argv or "--help" in argv:
+        print(__doc__.strip())
+        return 0
+    dry_run = "--dry-run" in argv
+    args = [arg for arg in argv if arg != "--dry-run"]
+    if any(arg.startswith("-") for arg in args) or len(args) > 1:
+        print(__doc__.strip(), file=sys.stderr)
+        return 2
+    if args:
+        root = Path(args[0])
+    else:
+        base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+        root = Path(base) / "zwwm" / "config.zw"
+    pending, seen, changed, failed = [root], set(), 0, 0
+    while pending:
+        path = pending.pop(0).resolve()
+        if path in seen:
+            continue
+        seen.add(path)
+        if not path.is_file():
+            print("skipped %s: not found" % path, file=sys.stderr)
+            failed += 1
+            continue
+        try:
+            source, result = migrate_file(path)
+            pending.extend(imports(path, source))
+        except ValueError as error:
+            print("%s: %s; left unchanged" % (path, error), file=sys.stderr)
+            failed += 1
+            continue
+        if result == source:
+            print("%s: nothing to migrate" % path)
+            continue
+        changed += 1
+        if dry_run:
+            print("%s: would become\n%s" % (path, result))
+            continue
+        backup = backup_path(path)
+        shutil.copy2(path, backup)
+        path.write_text(result)
+        print("%s: migrated, original saved as %s" % (path, backup.name))
+    if changed and not dry_run:
+        print("Check the result with: zwwm --check-config %s" % root)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

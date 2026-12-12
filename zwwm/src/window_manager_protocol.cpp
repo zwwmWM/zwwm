@@ -233,6 +233,20 @@ struct WindowManagerProtocol::Impl {
         else t->draft.overview_backdrop_image = string;
         return;
       }
+      if (name == "animations.close-reflow") {
+        if (string == "slide") t->draft.animations.close_reflow = CloseReflow::slide;
+        else if (string == "scale") t->draft.animations.close_reflow = CloseReflow::scale;
+        else t->fail("animations.close-reflow must be slide or scale");
+        return;
+      }
+      constexpr std::array<const char*, kAnimationKinds> kinds = {"open", "close", "move", "fade", "tag"};
+      for (std::size_t kind = 0; kind <= kAnimationKinds; ++kind) {
+        const bool global = kind == kAnimationKinds;
+        if (name != (global ? std::string("animations.curve") : "animations." + std::string(kinds[kind]) + ".curve")) continue;
+        if (!t->draft.animations.find_curve(string)) t->fail(name + " must name a configured curve, default or linear");
+        else (global ? t->draft.animations.curve : t->draft.animations.kind_curves[kind]) = string;
+        return;
+      }
       if (name == "animations.tag-transition-axis") {
         if (string == "horizontal") t->draft.animations.tag_transition_axis = TagTransitionAxis::horizontal;
         else if (string == "vertical") t->draft.animations.tag_transition_axis = TagTransitionAxis::vertical;

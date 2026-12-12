@@ -1,0 +1,27 @@
+animations = {
+  enabled = true
+  curve = "smooth"
+  curves = {
+    smooth = { type = "bezier" x1 = 0.22 y1 = 0 x2 = 0.3 y2 = 1 }
+    overshot = { type = "bezier" x1 = 0.05 y1 = 0.9 x2 = 0.1 y2 = 1.1 }
+    anticipate = { type = "bezier" x1 = 0.3 y1 = -0.2 x2 = 0.6 y2 = 1 }
+    pop = { type = "back" overshoot = 0.12 }
+    wobbly = { type = "spring" stiffness = 260 damping = 14 mass = 1.0 }
+    jelly = { type = "elastic" oscillations = 3 damping = 6 }
+    ball = { type = "bounce" bounces = 2 damping = 4 }
+    drawn = {
+      type = "path"
+      points = [
+        { x = 0.35 y = 1.15 x1 = 0.1 y1 = 0.6 x2 = 0.2 y2 = 1.2 },
+        { x = 0.6 y = 0.96 },
+        { x = 1 y = 1 x1 = 0.75 y1 = 0.96 x2 = 0.85 y2 = 1 }
+      ]
+    }
+  }
+  open = { curve = "pop" duration-ms = 260 }
+  close = { curve = "smooth" duration-ms = 180 enabled = true }
+  move = { curve = "wobbly" duration-ms = 450 }
+  fade = { curve = "drawn" duration-ms = 160 }
+  tag = { curve = "overshot" duration-ms = 380 }
+  close-reflow = "scale"
+}

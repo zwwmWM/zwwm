@@ -545,6 +545,12 @@ install_data(
 )
 
 install_data(
+  'zwwm/tools/zwwm-migrate-config',
+  install_dir: get_option('bindir'),
+  install_mode: 'rwxr-xr-x',
+)
+
+install_data(
   ['xdg-desktop-portal-zwwm/data/zwwm.portal', 'xdg-desktop-portal-zwwm/data/zwwm-gtk.portal'],
   install_dir: join_paths(get_option('datadir'), 'xdg-desktop-portal/portals'),
 )

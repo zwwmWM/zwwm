@@ -282,7 +282,7 @@ void ScreenCastPortal::show_picker(const std::string& path) {
     };
     const bool shareable = !sources.empty();
     const std::string who = current.app_id.empty() ? "An application" : current.app_id;
-    zwui::dialog(
+    const vw::Widget card = zwui::dialog(
         ui, {.width = row_width + 48.0F, .title = who + " wants to share your screen",
              .body = "Choose a monitor or a window to share."},
         build_content,
@@ -297,8 +297,8 @@ void ScreenCastPortal::show_picker(const std::string& path) {
       if (key.name == "Return") { picked(path); return true; }
       return false;
     });
-    ui.toplevel({.refresh_interval = 2.0, .title = "Share your screen", .app_id = "xdg-desktop-portal-zwwm",
-                 .on_close = [this, path] { close_session(path, false); }});
+    zwui::fixed_toplevel(ui, {.refresh_interval = 2.0, .title = "Share your screen", .app_id = "xdg-desktop-portal-zwwm",
+                              .on_close = [this, path] { close_session(path, false); }}, card);
   });
 }
 

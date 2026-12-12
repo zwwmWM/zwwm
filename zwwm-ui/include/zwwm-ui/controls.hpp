@@ -75,4 +75,7 @@ using WidgetsBuilder = std::function<std::vector<vw::Widget>(vw::Ui&)>;
 vw::Widget dialog(vw::Ui& ui, const DialogFrame& frame, const WidgetsBuilder& content,
                   const WidgetsBuilder& buttons);
 
+void fixed_toplevel(vw::Ui& ui, vw::ToplevelProps props, float width, float height);
+void fixed_toplevel(vw::Ui& ui, vw::ToplevelProps props, const vw::Widget& content);
+
 }  // namespace zwui
