@@ -133,6 +133,13 @@ void send_output_state(zwayland::server::Resource& resource, const OutputState* 
                                                 output->info.min_luminance);
   else
     protocol::zwwm_hdr_output_v1_send_luminance(resource, 80, 80, 2000);
+  if (resource.version >= 2) {
+    if (output != nullptr)
+      protocol::zwwm_hdr_output_v1_send_support(resource, output->info.hdr_support, output->info.display_peak,
+                                                output->info.hdr_blocker);
+    else
+      protocol::zwwm_hdr_output_v1_send_support(resource, 0, 0, "");
+  }
   protocol::zwwm_hdr_output_v1_send_done(resource);
 }
 
