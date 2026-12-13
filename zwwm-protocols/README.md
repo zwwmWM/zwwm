@@ -21,6 +21,7 @@ project protocols is installed to `share/zwwm/protocols/`.
 - `zwwm-window-manager-v1`: runtime config, window control, policy ownership
 - `zwwm-layout-manager-v1`: external tiling layouts
 - `zwwm-xwayland-shell-v1`: Xwayland window to surface association
+- `zwwm-hdr-v1`: output HDR state, per-surface color encoding and ACES views
 
 `zwlr_screencopy_manager_v1` stays public for tools like `grim`.
 

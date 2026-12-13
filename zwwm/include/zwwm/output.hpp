@@ -38,6 +38,10 @@ struct OutputInfo {
   bool enabled = true;
   std::uint32_t bit_depth = 8;
   std::vector<Mode> modes;
+  bool hdr = false;
+  std::uint32_t sdr_white = 203;
+  std::uint32_t max_luminance = 0;
+  std::uint32_t min_luminance = 0;
 };
 
 }  // namespace zwwm

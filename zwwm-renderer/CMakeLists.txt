@@ -4,6 +4,8 @@ find_package(glslang CONFIG REQUIRED)
 pkg_check_modules(PNG REQUIRED IMPORTED_TARGET libpng)
 
 add_library(zwwm_renderer STATIC
+  src/color.cpp
+  src/aces.cpp
   src/scene.cpp
   src/shader_compiler.cpp
   src/vulkan.cpp

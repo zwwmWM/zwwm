@@ -73,10 +73,19 @@ bool Client::dispatch_available() {
   const bool got_input = connection_->read_available();
   if (!got_input)
     return connection_->healthy() && !connection_->peer_closed();
+  return dispatch_buffered();
+}
 
+bool Client::resume() {
+  if (dead_) return false;
+  held_ = false;
+  return dispatch_buffered();
+}
+
+bool Client::dispatch_buffered() {
   ++dispatch_depth_;
   bool ok = true;
-  while (ok) {
+  while (ok && !held_) {
     auto message = connection_->next_message();
     if (!message) break;
 

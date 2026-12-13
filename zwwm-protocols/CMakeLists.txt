@@ -56,6 +56,7 @@ zwwm_add_standard_protocol(fractional-scale staging/fractional-scale/fractional-
 zwwm_add_standard_protocol(cursor-shape staging/cursor-shape/cursor-shape-v1.zxml)
 zwwm_add_standard_protocol(tearing-control staging/tearing-control/tearing-control-v1.zxml)
 zwwm_add_standard_protocol(explicit-sync unstable/linux-explicit-synchronization/linux-explicit-synchronization-unstable-v1.zxml)
+zwwm_add_standard_protocol(linux-drm-syncobj staging/linux-drm-syncobj/linux-drm-syncobj-v1.zxml)
 
 # Input and clipboard.
 zwwm_add_standard_protocol(relative-pointer unstable/relative-pointer/relative-pointer-unstable-v1.zxml)
@@ -113,8 +114,10 @@ zwwm_add_project_protocol(input-method-unstable-v2 protocols/input-method-unstab
 zwwm_add_project_protocol(virtual-keyboard-unstable-v1 protocols/virtual-keyboard-unstable-v1.zxml)
 zwwm_add_project_protocol(zwwm-edge-swipe-v1 protocols/zwwm-edge-swipe-v1.zxml)
 zwwm_add_project_protocol(zwwm-capture-access-v1 protocols/zwwm-capture-access-v1.zxml)
+zwwm_add_project_protocol(zwwm-hdr-v1 protocols/zwwm-hdr-v1.zxml)
 zwwm_install_protocol_xml(zwwm-capture-access-v1)
 zwwm_install_protocol_xml(zwwm-edge-swipe-v1)
+zwwm_install_protocol_xml(zwwm-hdr-v1)
 
 add_custom_target(zwwm_protocol_headers DEPENDS ${ZWWW_PROTOCOL_HEADERS})
 add_library(zwwm_protocol_metadata INTERFACE)

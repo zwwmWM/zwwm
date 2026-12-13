@@ -11,6 +11,7 @@
 #include <functional>
 #include <span>
 #include "zwwm/layout/master_stack.hpp"
+#include "zwwm/renderer/color.hpp"
 #include "zwwm/renderer/dmabuf.hpp"
 #include "zwwm/output_capture.hpp"
 #include "zwwm/output.hpp"
@@ -117,6 +118,7 @@ struct ShmBufferView {
   const renderer::DmabufAttributes* dmabuf = nullptr;
   std::string window_shader;
   std::string border_shader;
+  std::optional<renderer::ImageDescription> image_description = std::nullopt;
 };
 
 struct ToplevelInfo {
@@ -233,7 +235,7 @@ class CompositorServer {
   bool control_window(std::uint64_t id, WindowAction action, bool enabled, std::string* error);
   bool assign_window(std::uint64_t id, OutputId output, std::uint8_t tag, std::string* error);
   bool select_tag(OutputId output, std::uint8_t tag, std::string* error);
-  // Replaces outputs in connector order and rebuilds their logical layout.
+  // Replaces outputs in connector order, keeping their logical positions.
   void set_outputs(std::vector<OutputInfo> outputs);
   [[nodiscard]] std::vector<OutputInfo> outputs() const;
   void set_output_size(std::uint32_t width, std::uint32_t height, std::uint32_t refresh_millihz = 60000);

@@ -1,0 +1,2 @@
+-- expect: position must be "X,Y" with X and Y from -100000 to 100000
+outputs = { "DP-1" = { position = "1920x0" } }

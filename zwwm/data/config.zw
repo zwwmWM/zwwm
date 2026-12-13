@@ -21,7 +21,8 @@ MOD = "Mod4"
 -- Bindings are: modifiers, key, action, argument.
 -- Modifiers use XKB names joined with "+". Supported actions are exec, reload,
 -- exit, focus, killactive, killsession, togglefloating, toggle-fullscreen, tag,
--- movetotag, zoomin, zoomout, movecluster, pan, leftclick, rightclick, middleclick.
+-- movetotag, focusoutput, movetooutput, zoomin, zoomout, movecluster, pan, leftclick,
+-- rightclick, middleclick.
 -- Mouse buttons use: left, right, middle, back, forward as key names.
 -- Example: bind = Mod4, middle, pan, ""  (canvas pan with middle mouse)
 -- Example: bind = , right, leftclick, "notify-send 'right click'"  (custom action)

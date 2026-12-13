@@ -1,0 +1,2 @@
+-- expect: output.enabled can only be set in an outputs entry
+output = { enabled = false }

@@ -91,8 +91,37 @@ void validate_assignment(const Assignment& assignment, ValidationContext& contex
                          std::string(prefix) +
                              "transform must be \"normal\", \"90\", \"180\", or \"270\"");
     }
-    constexpr std::array<std::string_view, 4> fields = {
-        "mode", "scale-per-mille", "bit-depth", "transform"};
+    if (const Value* value = find_field(object, "hdr"); value != nullptr && !is_bool(*value))
+      context.error(value->location, std::string(prefix) + "hdr must be true or false");
+    if (const Value* value = find_field(object, "sdr-white"); value != nullptr) {
+      const auto* nits = std::get_if<std::int64_t>(&value->data);
+      if (nits == nullptr || *nits < 80 || *nits > 1000)
+        context.error(value->location, std::string(prefix) + "sdr-white must be an integer from 80 to 1000");
+    }
+    if (const Value* value = find_field(object, "max-luminance"); value != nullptr) {
+      const auto* nits = std::get_if<std::int64_t>(&value->data);
+      if (nits == nullptr || (*nits != 0 && (*nits < 100 || *nits > 10000)))
+        context.error(value->location,
+                      std::string(prefix) + "max-luminance must be 0 or an integer from 100 to 10000");
+    }
+    if (const Value* value = find_field(object, "enabled"); value != nullptr) {
+      if (!is_bool(*value)) context.error(value->location, std::string(prefix) + "enabled must be true or false");
+      else if (prefix == "output.")
+        context.error(value->location, "output.enabled can only be set in an outputs entry");
+    }
+    if (const Value* value = find_field(object, "touch"); value != nullptr && !is_bool(*value))
+      context.error(value->location, std::string(prefix) + "touch must be true or false");
+    if (const Value* value = find_field(object, "position"); value != nullptr) {
+      const auto* text = std::get_if<std::string>(&value->data);
+      if (prefix == "output.")
+        context.error(value->location, "output.position can only be set in an outputs entry");
+      else if (text == nullptr || !parse_output_position(*text))
+        context.error(value->location,
+                      std::string(prefix) + "position must be \"X,Y\" with X and Y from -100000 to 100000");
+    }
+    constexpr std::array<std::string_view, 10> fields = {
+        "mode", "scale-per-mille", "bit-depth", "transform", "hdr", "sdr-white", "max-luminance",
+        "enabled", "position", "touch"};
     warn_unknown_fields(object, fields, context, location,
                         prefix.substr(0, prefix.size() - 1));
   };

@@ -411,11 +411,13 @@ Buffer* buffer_by_id(std::uint64_t id) {
 void send_buffer_release(Buffer* buffer) {
   if (buffer == nullptr) return;
   if (buffer->holds != 0) { buffer->release_deferred = true; return; }
+  signal_release_points(buffer);
   if (buffer->resource != nullptr) protocol::wl_buffer_send_release(*buffer->resource);
 }
 
 void unref_buffer(Buffer* buffer) {
   if (buffer == nullptr || --buffer->references != 0) return;
+  signal_release_points(buffer);
   buffer_registry().erase(buffer->id);
   Pool* pool = buffer->pool;
   if (pool != nullptr) {

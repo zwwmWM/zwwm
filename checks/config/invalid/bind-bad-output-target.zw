@@ -1,0 +1,2 @@
+-- expect: output action argument must be left, right, up, down, next, previous, or a connector name
+bind = Mod4, comma, focusoutput, ""

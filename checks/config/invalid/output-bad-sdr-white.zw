@@ -1,0 +1,2 @@
+-- expect: output.sdr-white must be an integer from 80 to 1000
+output = { sdr-white = 79 }

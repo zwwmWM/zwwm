@@ -1,0 +1,11 @@
+outputs = {
+  "eDP-1" = { position = "0,1440" touch = true }
+  "DP-1" = { mode = "2560x1440@144" position = "0,0" }
+  "card0-HDMI-A-1" = { enabled = false }
+  "DP-2" = { position = "-1920,200" }
+}
+
+bind = Mod4, comma, focusoutput, "left"
+bind = Mod4, period, focusoutput, "next"
+bind = "Mod4+Shift", comma, movetooutput, "previous"
+bind = "Mod4+Shift", period, movetooutput, "DP-1"

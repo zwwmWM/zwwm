@@ -1,0 +1,2 @@
+-- expect: output.position can only be set in an outputs entry
+output = { position = "0,0" }

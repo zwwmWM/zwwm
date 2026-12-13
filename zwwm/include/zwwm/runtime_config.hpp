@@ -133,6 +133,12 @@ struct OutputConfig {
   std::uint32_t scale_per_mille = 1000;
   std::uint32_t bit_depth = 8;
   OutputTransform transform = OutputTransform::normal;
+  bool hdr = false;
+  std::uint32_t sdr_white = 203;
+  std::uint32_t max_luminance = 0;
+  bool enabled = true;
+  std::optional<std::array<std::int32_t, 2>> position;
+  bool touch = false;
 
   bool operator==(const OutputConfig&) const = default;
   [[nodiscard]] renderer::Size logical_size(renderer::Size physical) const;
@@ -143,9 +149,12 @@ struct OutputConfig {
   [[nodiscard]] std::uint32_t fractional_scale_120() const;
 };
 
+[[nodiscard]] std::optional<std::array<std::int32_t, 2>> parse_output_position(std::string_view text);
+[[nodiscard]] bool valid_output_target(std::string_view text);
+
 enum class KeyAction : std::uint8_t {
   exec, reload, exit, focus, killactive, killsession, togglefloating, fullscreen, tag, movetotag,
-  zoomin, zoomout, movecluster,
+  zoomin, zoomout, movecluster, focusoutput, movetooutput,
   pan, leftclick, rightclick, middleclick, external
 };
 
