@@ -1,0 +1,7 @@
+output = { hdr = false sdr-white = 203 max-luminance = 0 }
+
+outputs = {
+  "DP-1" = { hdr = true sdr-white = 240 max-luminance = 1000 }
+  "card0-HDMI-A-1" = { hdr = true sdr-white = 80 max-luminance = 10000 }
+  "eDP-1" = { hdr = true sdr-white = 1000 max-luminance = 100 }
+}

@@ -1,4 +1,5 @@
 #include "zwwm/runtime_backend.hpp"
+#include "backend/hdr.hpp"
 #include "backend/scene.hpp"
 #include "zwwm/compositor_server.hpp"
 #include "zwwm/runtime_config.hpp"
@@ -27,6 +28,7 @@ extern "C" {
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <charconv>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -41,6 +43,7 @@ extern "C" {
 #include <memory>
 #include <optional>
 #include <ranges>
+#include <string>
 #include <string_view>
 #include <sys/epoll.h>
 #include <sys/stat.h>
@@ -93,6 +96,40 @@ bool is_drm_card(const char* path) {
          std::all_of(name.begin() + 4, name.end(), [](char character) { return character >= '0' && character <= '9'; });
 }
 
+std::string read_sysfs(const char* path) {
+  std::string text;
+  if (FILE* file = std::fopen(path, "r"); file != nullptr) {
+    char line[64] = {};
+    if (std::fgets(line, sizeof(line), file) != nullptr) text = line;
+    std::fclose(file);
+  }
+  while (!text.empty() && (text.back() == '\n' || text.back() == ' ')) text.pop_back();
+  return text;
+}
+
+bool nvidia_card(int fd) {
+  drmVersion* version = drmGetVersion(fd);
+  const bool nvidia = version != nullptr && version->name != nullptr && std::string_view(version->name) == "nvidia-drm";
+  drmFreeVersion(version);
+  return nvidia;
+}
+
+bool check_nvidia(const char* path) {
+  const auto modeset = read_sysfs("/sys/module/nvidia_drm/parameters/modeset");
+  if (modeset == "N" || modeset == "0") {
+    std::fprintf(stderr, "zwwm: DRM %s: the NVIDIA driver runs without kernel modesetting; "
+                         "add nvidia-drm.modeset=1 to the kernel command line and reboot\n", path);
+    return false;
+  }
+  const auto version = read_sysfs("/sys/module/nvidia/version");
+  int major_version = 0;
+  (void)std::from_chars(version.data(), version.data() + version.size(), major_version);
+  if (major_version != 0 && major_version < 555)
+    std::fprintf(stderr, "zwwm: DRM %s: NVIDIA %s has no explicit sync, so GPU apps may flicker; "
+                         "driver 555 or newer fixes this\n", path, version.c_str());
+  return true;
+}
+
 struct KmsProperty {
   std::uint32_t id = 0;
   std::uint64_t value = 0;
@@ -120,6 +157,27 @@ KmsProperty kms_property(int fd, std::uint32_t object, std::uint32_t type,
   }
   drmModeFreeObjectProperties(properties);
   return result;
+}
+
+std::uint64_t kms_enum_value(int fd, std::uint32_t property_id, const char* name, std::uint64_t fallback) {
+  auto* property = drmModeGetProperty(fd, property_id);
+  if (property == nullptr) return fallback;
+  std::uint64_t result = fallback;
+  if ((property->flags & DRM_MODE_PROP_ENUM) != 0)
+    for (int index = 0; index < property->count_enums; ++index)
+      if (std::strcmp(property->enums[index].name, name) == 0) { result = property->enums[index].value; break; }
+  drmModeFreeProperty(property);
+  return result;
+}
+
+backend_hdr::DisplayColor read_display_color(int fd, std::uint32_t connector) {
+  const auto edid = kms_property(fd, connector, DRM_MODE_OBJECT_CONNECTOR, "EDID");
+  if (edid.id == 0 || edid.value == 0) return {};
+  auto* blob = drmModeGetPropertyBlob(fd, static_cast<std::uint32_t>(edid.value));
+  if (blob == nullptr) return {};
+  const auto color = backend_hdr::parse_edid({static_cast<const std::uint8_t*>(blob->data), blob->length});
+  drmModeFreePropertyBlob(blob);
+  return color;
 }
 
 const libseat_seat_listener kSeatListener{
@@ -195,6 +253,31 @@ void transform_frame(renderer::FramePlan& frame, const OutputConfig& output, ren
   }
 }
 
+bool turn_off_connector(int fd, std::uint32_t connector, std::uint32_t crtc) {
+  auto* request = drmModeAtomicAlloc();
+  if (request == nullptr) return false;
+  bool valid = true;
+  const auto add = [&](std::uint32_t object, std::uint32_t type, const char* name, std::uint64_t value) {
+    const auto property = kms_property(fd, object, type, name);
+    if (property.id == 0 || drmModeAtomicAddProperty(request, object, property.id, value) < 0) valid = false;
+  };
+  if (auto* planes = drmModeGetPlaneResources(fd); planes != nullptr) {
+    for (std::uint32_t index = 0; index < planes->count_planes; ++index) {
+      const auto plane = planes->planes[index];
+      if (kms_property(fd, plane, DRM_MODE_OBJECT_PLANE, "CRTC_ID").value != crtc) continue;
+      add(plane, DRM_MODE_OBJECT_PLANE, "FB_ID", 0);
+      add(plane, DRM_MODE_OBJECT_PLANE, "CRTC_ID", 0);
+    }
+    drmModeFreePlaneResources(planes);
+  }
+  add(connector, DRM_MODE_OBJECT_CONNECTOR, "CRTC_ID", 0);
+  add(crtc, DRM_MODE_OBJECT_CRTC, "ACTIVE", 0);
+  add(crtc, DRM_MODE_OBJECT_CRTC, "MODE_ID", 0);
+  const bool success = valid && drmModeAtomicCommit(fd, request, DRM_MODE_ATOMIC_ALLOW_MODESET, nullptr) == 0;
+  drmModeAtomicFree(request);
+  return success;
+}
+
 }  // namespace
 
 struct RuntimeBackend::DrmOutput {
@@ -249,6 +332,7 @@ struct RuntimeBackend::DrmOutput {
     bool tag_outgoing = false;
     std::string window_shader;
     std::string border_shader;
+    std::optional<renderer::ImageDescription> image_description;
     std::vector<std::uint32_t> pixels;
     std::optional<renderer::DmabufAttributes> dmabuf;
     std::uint64_t buffer_id = 0;
@@ -283,6 +367,20 @@ struct RuntimeBackend::DrmOutput {
     std::uint32_t crtc_x = 0, crtc_y = 0, crtc_w = 0, crtc_h = 0;
   } atomic;
   std::uint64_t max_bpc_value = 0;
+  struct HdrState {
+    bool active = false;
+    double sdr_white = renderer::kReferenceWhite;
+    double maximum_luminance = 1000.0;
+    double minimum_luminance = 0.0;
+    bool operator==(const HdrState&) const = default;
+  } hdr;
+  backend_hdr::DisplayColor display_color;
+  std::uint32_t hdr_metadata_property = 0, colorspace_property = 0;
+  std::uint64_t colorspace_default = 0, colorspace_bt2020 = 0;
+  std::uint32_t hdr_blob = 0;
+  bool hdr_failed = false;
+  bool hdr_warned = false;
+  bool hdr_retry = false;
   bool needs_modeset = true;
   drmModeModeInfo mode{};
   int front_buffer = -1;
@@ -298,6 +396,7 @@ struct RuntimeBackend::DrmOutput {
   renderer::TextureRef capture_cursor_texture;
   // capture_texture is 10-bit (XBGR2101010), composing for a 10-bit scanout.
   bool capture_ten_bit = false;
+  bool capture_hdr = false;
   std::int32_t cursor_width = 0, cursor_height = 0, cursor_hotspot_x = 0, cursor_hotspot_y = 0;
   std::vector<std::uint32_t> cursor_pixels;
   std::uint64_t cursor_serial = 0;
@@ -346,6 +445,10 @@ struct RuntimeBackend::DrmOutput {
     ++cursor_serial;
   }
 
+  renderer::ColorTransform cursor_encoding() const {
+    return renderer::output_encoding(hdr.sdr_white, hdr.maximum_luminance);
+  }
+
   // Physical pixels the cursor covers, matching where composition would draw it.
   renderer::Rect cursor_bounds(const OutputConfig& config, double x, double y) const {
     return config.physical_bounds(
@@ -375,6 +478,7 @@ struct RuntimeBackend::DrmOutput {
       const int target = cursor.committed.visible && cursor.committed.buffer == 0 ? 1 : 0;
       auto* out = cursor.buffers[static_cast<std::size_t>(target)].pixels;
       std::memset(out, 0, cursor.bytes);
+      const auto encoding = cursor_encoding();
       const double step_x = static_cast<double>(cursor_width) / size.width;
       const double step_y = static_cast<double>(cursor_height) / size.height;
       for (std::uint32_t row = 0; row < size.height; ++row) {
@@ -397,7 +501,8 @@ struct RuntimeBackend::DrmOutput {
             const double bottom = channel(x0, y1) * (1.0 - fx) + channel(x1, y1) * fx;
             pixel |= static_cast<std::uint32_t>(std::lround(top * (1.0 - fy) + bottom * fy)) << shift;
           }
-          out[static_cast<std::size_t>(row) * cursor.stride + column] = pixel;
+          out[static_cast<std::size_t>(row) * cursor.stride + column] =
+              hdr.active ? renderer::encode_pixel(pixel, encoding) : pixel;
         }
       }
       cursor.staged = target;
@@ -591,6 +696,8 @@ void RuntimeBackend::set_config(std::shared_ptr<const RuntimeConfig> config) {
     for (auto& device : devices_) device->rescan_pending = true;
   for (auto& device : devices_) for (auto& output : device->outputs) {
     output->capture_ready = false;
+    if (outputs_changed) output->hdr_failed = output->hdr_warned = false;
+    update_hdr(*output);
     output->animations.set_config(config_->animations, presentation_time_us(*output));
     const auto& configured = config_->output_for(output->output.connector);
     const auto logical = configured.logical_size({static_cast<std::uint32_t>(output->mode.hdisplay),
@@ -770,15 +877,17 @@ bool RuntimeBackend::capture_output(OutputCapture& capture, bool overlay_cursor)
   capture.height = static_cast<std::uint32_t>(selected->mode.vdisplay);
   capture.ten_bit = selected->capture_ten_bit;
   renderer::TextureRef capture_texture = selected->capture_texture;
-  if (overlay_cursor && cursor_visible_) {
-    if (selected->cursor_texture == nullptr) return false;
+  const bool cursor = overlay_cursor && cursor_visible_;
+  if (cursor || selected->capture_hdr) {
+    if (cursor && selected->cursor_texture == nullptr) return false;
     auto& composed = selected->capture_cursor_texture;
     if (composed == nullptr || composed->width() != capture.width || composed->height() != capture.height ||
-        composed->format() != capture_texture->format())
+        renderer::VulkanRenderer::format_of(composed) != (capture.ten_bit ? renderer::TargetFormat::ten_bit :
+                                                                            renderer::TargetFormat::standard))
       composed = renderer.create_target({capture.width, capture.height}, capture.ten_bit);
     if (composed == nullptr) return false;
     renderer::FramePlan cursor_frame;
-    cursor_frame.draws.push_back({std::numeric_limits<std::uint64_t>::max(),
+    if (cursor) cursor_frame.draws.push_back({std::numeric_limits<std::uint64_t>::max(),
                                   {{static_cast<std::int32_t>(std::lround(cursor_x_)) - selected->cursor_hotspot_x,
                                     static_cast<std::int32_t>(std::lround(cursor_y_)) - selected->cursor_hotspot_y},
                                    {static_cast<std::uint32_t>(selected->cursor_width),
@@ -788,7 +897,7 @@ bool RuntimeBackend::capture_output(OutputCapture& capture, bool overlay_cursor)
                     {capture.width, capture.height},
                     {selected->output.logical_x, selected->output.logical_y});
     if (!renderer.begin() || !renderer.copy(selected->capture_texture, composed) ||
-        !renderer.render(cursor_frame, composed) || !renderer.submit()) {
+        (cursor && !renderer.render(cursor_frame, composed)) || !renderer.submit()) {
       if (renderer.recording()) (void)renderer.submit();
       return false;
     }
@@ -959,22 +1068,72 @@ void RuntimeBackend::publish_outputs() {
   std::stable_sort(outputs.begin(), outputs.end(), [](const OutputInfo& left, const OutputInfo& right) {
     return left.connector < right.connector;
   });
-  std::int32_t x = 0;
-  std::uint32_t height = 0;
+  std::int64_t right = 0;
+  bool positioned = false;
   for (auto& output : outputs) {
-    output.logical_x = x;
+    const auto& position = config_->output_for(output.connector).position;
+    if (!position) continue;
+    output.logical_x = (*position)[0];
+    output.logical_y = (*position)[1];
+    right = positioned ? std::max(right, std::int64_t{output.logical_x} + output.logical_width)
+                       : std::int64_t{output.logical_x} + output.logical_width;
+    positioned = true;
+  }
+  for (auto& output : outputs) {
+    if (config_->output_for(output.connector).position) continue;
+    output.logical_x = static_cast<std::int32_t>(right);
+    output.logical_y = 0;
+    right += output.logical_width;
+  }
+  std::int64_t left = 0, top = 0;
+  for (const auto& output : outputs) {
+    left = std::min<std::int64_t>(left, output.logical_x);
+    top = std::min<std::int64_t>(top, output.logical_y);
+  }
+  std::int64_t width = 1, height = 1;
+  for (auto& output : outputs) {
+    output.logical_x = static_cast<std::int32_t>(output.logical_x - left);
+    output.logical_y = static_cast<std::int32_t>(output.logical_y - top);
+    width = std::max(width, std::int64_t{output.logical_x} + output.logical_width);
+    height = std::max(height, std::int64_t{output.logical_y} + output.logical_height);
     for (auto& device : devices_) for (auto& candidate : device->outputs)
-      if (candidate->output.id == output.id) candidate->output.logical_x = x;
-    x += static_cast<std::int32_t>(output.logical_width);
-    height = std::max(height, output.logical_height);
+      if (candidate->output.id == output.id) {
+        candidate->output.logical_x = output.logical_x;
+        candidate->output.logical_y = output.logical_y;
+      }
   }
-  output_width_ = static_cast<std::uint32_t>(std::max(1, x));
-  output_height_ = std::max(1U, height);
-  if (!outputs.empty()) {
-    physical_output_width_ = outputs.front().physical_width;
-    physical_output_height_ = outputs.front().physical_height;
-  }
+  for (std::size_t first = 0; first < outputs.size(); ++first)
+    for (std::size_t second = first + 1; second < outputs.size(); ++second) {
+      const auto& a = outputs[first];
+      const auto& b = outputs[second];
+      if (a.logical_x < b.logical_x + static_cast<std::int32_t>(b.logical_width) &&
+          b.logical_x < a.logical_x + static_cast<std::int32_t>(a.logical_width) &&
+          a.logical_y < b.logical_y + static_cast<std::int32_t>(b.logical_height) &&
+          b.logical_y < a.logical_y + static_cast<std::int32_t>(a.logical_height))
+        std::fprintf(stderr, "zwwm: outputs %s and %s overlap; check their positions\n",
+                     a.connector.c_str(), b.connector.c_str());
+    }
+  output_width_ = static_cast<std::uint32_t>(std::min<std::int64_t>(width, std::numeric_limits<std::int32_t>::max()));
+  output_height_ = static_cast<std::uint32_t>(std::min<std::int64_t>(height, std::numeric_limits<std::int32_t>::max()));
+  cursor_x_ = std::clamp(cursor_x_, 0.0, static_cast<double>(output_width_ - 1));
+  cursor_y_ = std::clamp(cursor_y_, 0.0, static_cast<double>(output_height_ - 1));
   if (input_target_ != nullptr) input_target_->set_outputs(std::move(outputs));
+}
+RuntimeBackend::DrmOutput* RuntimeBackend::touch_output() const {
+  DrmOutput* selected = nullptr;
+  const auto rank = [this](const DrmOutput& output) {
+    if (config_->output_for(output.output.connector).touch) return 0;
+    const auto& name = output.output.connector;
+    if (name.contains("-eDP-") || name.contains("-LVDS-") || name.contains("-DSI-")) return 1;
+    return 2;
+  };
+  for (const auto& device : devices_) for (const auto& output : device->outputs) {
+    if (!output->output.enabled) continue;
+    if (selected == nullptr || rank(*output) < rank(*selected) ||
+        (rank(*output) == rank(*selected) && output->output.connector < selected->output.connector))
+      selected = output.get();
+  }
+  return selected;
 }
 void RuntimeBackend::present(const ShmBufferView& buffer) {
   if (buffer.capture_only) {
@@ -1176,6 +1335,7 @@ void RuntimeBackend::present(const ShmBufferView& buffer) {
     updated.focused = buffer.focused;
     updated.window_shader = buffer.window_shader;
     updated.border_shader = buffer.border_shader;
+    updated.image_description = buffer.image_description;
     updated.opaque = buffer.opaque;
     updated.content_ready = buffer.content_ready;
     updated.removed = false; updated.tag_outgoing = false;
@@ -1434,14 +1594,20 @@ void RuntimeBackend::dispatch_libinput() {
         for (auto& device : devices_) for (auto& output : device->outputs) repaint(*output);
       } else if (type == LIBINPUT_EVENT_POINTER_MOTION_ABSOLUTE) {
         auto* pointer = libinput_event_get_pointer_event(event);
-        const renderer::Point physical{
-            static_cast<std::int32_t>(libinput_event_pointer_get_absolute_x_transformed(pointer, physical_output_width_)),
-            static_cast<std::int32_t>(libinput_event_pointer_get_absolute_y_transformed(pointer, physical_output_height_))};
-        const auto logical = config_->output.physical_to_logical(physical, {physical_output_width_, physical_output_height_});
-        cursor_x_ = std::clamp(static_cast<double>(logical.x), 0.0, static_cast<double>(output_width_ - 1));
-        cursor_y_ = std::clamp(static_cast<double>(logical.y), 0.0, static_cast<double>(output_height_ - 1));
-        input_target_->pointer_motion_global(libinput_event_pointer_get_time(pointer), static_cast<std::int32_t>(std::lround(cursor_x_)), static_cast<std::int32_t>(std::lround(cursor_y_)));
-        for (auto& device : devices_) for (auto& output : device->outputs) repaint(*output);
+        if (const auto* target = touch_output(); target != nullptr) {
+          const auto& info = target->output;
+          const renderer::Point physical{
+              std::clamp(static_cast<std::int32_t>(libinput_event_pointer_get_absolute_x_transformed(pointer, info.physical_width)),
+                         0, static_cast<std::int32_t>(info.physical_width) - 1),
+              std::clamp(static_cast<std::int32_t>(libinput_event_pointer_get_absolute_y_transformed(pointer, info.physical_height)),
+                         0, static_cast<std::int32_t>(info.physical_height) - 1)};
+          const auto logical = config_->output_for(info.connector).physical_to_logical(
+              physical, {info.physical_width, info.physical_height});
+          cursor_x_ = std::clamp(static_cast<double>(info.logical_x + logical.x), 0.0, static_cast<double>(output_width_ - 1));
+          cursor_y_ = std::clamp(static_cast<double>(info.logical_y + logical.y), 0.0, static_cast<double>(output_height_ - 1));
+          input_target_->pointer_motion_global(libinput_event_pointer_get_time(pointer), static_cast<std::int32_t>(std::lround(cursor_x_)), static_cast<std::int32_t>(std::lround(cursor_y_)));
+          for (auto& device : devices_) for (auto& output : device->outputs) repaint(*output);
+        }
       } else if (type == LIBINPUT_EVENT_TOUCH_FRAME) {
         input_target_->touch_frame();
       } else if (type == LIBINPUT_EVENT_TOUCH_CANCEL) {
@@ -1457,13 +1623,11 @@ void RuntimeBackend::dispatch_libinput() {
         const auto slot = libinput_event_touch_get_seat_slot(touch);
         DrmOutput* selected = nullptr;
         const auto assigned = touch_outputs_.find(slot);
-        for (const auto& device : devices_) for (const auto& output : device->outputs) {
-          if (assigned != touch_outputs_.end()) {
+        if (assigned != touch_outputs_.end()) {
+          for (const auto& device : devices_) for (const auto& output : device->outputs)
             if (output->output.id == assigned->second) selected = output.get();
-          } else if (type == LIBINPUT_EVENT_TOUCH_DOWN &&
-                     (selected == nullptr || output->output.connector < selected->output.connector)) {
-            selected = output.get();
-          }
+        } else if (type == LIBINPUT_EVENT_TOUCH_DOWN) {
+          selected = touch_output();
         }
         if (selected != nullptr) {
           const auto& info = selected->output;
@@ -1727,6 +1891,9 @@ void RuntimeBackend::repaint(DrmOutput& card) {
                              0.0F,
                              {surface.source_left, surface.source_top, surface.source_right, surface.source_bottom}});
       frame.draws.back().opaque = surface.opaque && surface.compositor_opacity == 1.0F;
+      if (surface.image_description)
+        frame.draws.back().color_transform = renderer::working_space_transform(
+            *surface.image_description, card.hdr.active, card.hdr.sdr_white, card.hdr.maximum_luminance);
       frame.draws.back().background_blur_radius = static_cast<float>(surface.background_blur_radius);
       frame.draws.back().background_mask_texture = surface.layer_surface;
       frame.draws.back().background_mask_alpha_threshold = surface.background_blur_ignore_alpha;
@@ -1801,6 +1968,9 @@ void RuntimeBackend::repaint(DrmOutput& card) {
                                 surface.popup ? std::nullopt : std::optional<renderer::Rect>{content},
                                   (surface.popup || root->fullscreen) ? 0.0F : inner_radius});
     frame.draws.back().opaque = surface.opaque;
+    if (surface.image_description)
+      frame.draws.back().color_transform = renderer::working_space_transform(
+          *surface.image_description, card.hdr.active, card.hdr.sdr_white, card.hdr.maximum_luminance);
     frame.draws.back().shader_role = renderer::ShaderRole::window;
     frame.draws.back().shader_name = surface.window_shader;
     frame.draws.back().toplevel_id = surface.root_id;
@@ -1861,6 +2031,7 @@ void RuntimeBackend::repaint(DrmOutput& card) {
                              static_cast<std::int32_t>(std::lround(cursor_y_)) - card.cursor_hotspot_y},
                             {static_cast<std::uint32_t>(card.cursor_width), static_cast<std::uint32_t>(card.cursor_height)}},
                            1.0F, {1.0F, 1.0F, 1.0F, 1.0F}, card.cursor_texture});
+    if (card.hdr.active) cursor_frame.draws.back().color_transform = card.cursor_encoding();
   }
   card.cursor_composited = !cursor_frame.draws.empty();
   const bool continue_animation = card.animations.active(now);
@@ -1869,7 +2040,7 @@ void RuntimeBackend::repaint(DrmOutput& card) {
   transform_frame(cursor_frame, output_config, physical, logical_origin);
 
   if (!card.overview && !tag && !continue_animation && !error_popup_visible_ && cursor_frame.draws.empty() &&
-      !card.needs_modeset && monotonic_ms() - last_capture_ms_ > 2000U && try_direct_scanout(card)) return;
+      !card.needs_modeset && !card.hdr.active && monotonic_ms() - last_capture_ms_ > 2000U && try_direct_scanout(card)) return;
   int next = -1;
   for (int index = 0; index < static_cast<int>(card.scanout.size()); ++index)
     if (index != card.front_buffer && index != card.pending_buffer) { next = index; break; }
@@ -1879,9 +2050,12 @@ void RuntimeBackend::repaint(DrmOutput& card) {
   // Composed at the scanout's depth, so a 10-bit output keeps its precision.
   const bool ten_bit = card.scanout_bit_depth == 10;
   if (card.capture_texture == nullptr || card.capture_texture->width() != physical.width ||
-      card.capture_texture->height() != physical.height || card.capture_ten_bit != ten_bit) {
-    card.capture_texture = renderer.create_target(physical, ten_bit);
+      card.capture_texture->height() != physical.height || card.capture_ten_bit != ten_bit ||
+      card.capture_hdr != card.hdr.active) {
+    card.capture_texture = renderer.create_target(physical, card.hdr.active ? renderer::TargetFormat::extended :
+                                                  ten_bit ? renderer::TargetFormat::ten_bit : renderer::TargetFormat::standard);
     card.capture_ten_bit = ten_bit;
+    card.capture_hdr = card.hdr.active;
   }
   if (card.capture_texture == nullptr) {
     last_error_ = "could not allocate the offscreen frame: " + renderer.last_error();
@@ -1890,7 +2064,8 @@ void RuntimeBackend::repaint(DrmOutput& card) {
   }
   const bool recorded = renderer.begin() &&
       renderer.render(frame, card.capture_texture, kBackgroundClear) &&
-      renderer.copy(card.capture_texture, buffer.image) &&
+      renderer.copy(card.capture_texture, buffer.image,
+                    card.hdr.active ? std::optional{card.cursor_encoding()} : std::nullopt) &&
       (cursor_frame.draws.empty() || renderer.render(cursor_frame, buffer.image));
   // Submit even partial work so imported buffers return to their owners.
   const bool submitted = renderer.recording() && renderer.submit();
@@ -1902,7 +2077,13 @@ void RuntimeBackend::repaint(DrmOutput& card) {
   card.capture_ready = true;
   if (card.needs_modeset) {
     card.needs_repaint = false;
-    if (!commit_atomic_output(card, buffer.framebuffer, true)) return;
+    if (!commit_atomic_output(card, buffer.framebuffer, true)) {
+      if (std::exchange(card.hdr_retry, false)) {
+        publish_outputs();
+        repaint(card);
+      }
+      return;
+    }
     card.front_buffer = next;
     card.needs_modeset = false;
     if (input_target_ != nullptr) input_target_->notify_frame_presented(card.output.id, presentation_time_us(card));
@@ -2073,9 +2254,9 @@ void RuntimeBackend::probe_outputs() {
 }
 
 bool RuntimeBackend::select_scanout_format(DrmDevice& device) {
-  const bool wants_ten_bit = config_->output.bit_depth == 10 ||
+  const bool wants_ten_bit = config_->output.bit_depth == 10 || config_->output.hdr ||
       std::any_of(config_->outputs.begin(), config_->outputs.end(), [](const auto& configured) {
-        return configured.second.bit_depth == 10;
+        return configured.second.bit_depth == 10 || configured.second.hdr;
       });
   if (wants_ten_bit && !device.vulkan->render_modifiers(DRM_FORMAT_XRGB2101010).empty()) {
     device.scanout_format = DRM_FORMAT_XRGB2101010;
@@ -2085,6 +2266,87 @@ bool RuntimeBackend::select_scanout_format(DrmDevice& device) {
     device.scanout_bit_depth = 8;
   } else return false;
   return true;
+}
+
+void RuntimeBackend::update_hdr(DrmOutput& output) {
+  auto& device = *output.device;
+  const auto& configured = config_->output_for(output.output.connector);
+  const auto& display = output.display_color;
+  DrmOutput::HdrState wanted;
+  if (configured.hdr && !output.hdr_failed) {
+    const char* missing = !display.pq ? "the display does not report PQ (SMPTE ST 2084) support" :
+        output.hdr_metadata_property == 0 ? "the driver has no HDR_OUTPUT_METADATA property" :
+        output.scanout_bit_depth != 10 ? "the GPU cannot scan out 10-bit frames" : nullptr;
+    if (missing != nullptr) {
+      if (!output.hdr_warned)
+        std::fprintf(stderr, "zwwm: %s: HDR stays off because %s\n", output.output.connector.c_str(), missing);
+      output.hdr_warned = true;
+    } else {
+      wanted.active = true;
+      wanted.maximum_luminance = configured.max_luminance != 0 ? configured.max_luminance :
+                                 display.maximum_luminance > 0.0 ? display.maximum_luminance : 1000.0;
+      wanted.minimum_luminance = std::min(display.minimum_luminance, wanted.maximum_luminance / 100.0);
+      wanted.sdr_white = std::min<double>(configured.sdr_white, wanted.maximum_luminance);
+    }
+  }
+  output.output.hdr = wanted.active;
+  output.output.sdr_white = static_cast<std::uint32_t>(std::lround(wanted.sdr_white));
+  output.output.max_luminance = wanted.active ? static_cast<std::uint32_t>(std::lround(wanted.maximum_luminance)) : 0;
+  output.output.min_luminance =
+      wanted.active ? static_cast<std::uint32_t>(std::lround(wanted.minimum_luminance * 10000.0)) : 0;
+  if (wanted == output.hdr) return;
+  if (wanted.active == output.hdr.active && (!wanted.active ||
+      (wanted.maximum_luminance == output.hdr.maximum_luminance &&
+       wanted.minimum_luminance == output.hdr.minimum_luminance))) {
+    output.hdr = wanted;
+    output.capture_ready = false;
+    ++output.cursor_serial;
+    return;
+  }
+  std::uint32_t blob = 0;
+  if (wanted.active) {
+    hdr_output_metadata metadata{};
+    metadata.metadata_type = 0;
+    auto& frame = metadata.hdmi_metadata_type1;
+    frame.eotf = 2;
+    frame.metadata_type = 0;
+    const auto& primaries = display.has_primaries ? display.primaries : renderer::kBt2020Primaries;
+    const auto chromaticity = [](double value) {
+      return static_cast<std::uint16_t>(std::clamp(std::lround(value * 50000.0), 0L, 50000L));
+    };
+    const std::array<renderer::Chromaticity, 3> points{primaries.red, primaries.green, primaries.blue};
+    for (std::size_t index = 0; index < points.size(); ++index) {
+      frame.display_primaries[index].x = chromaticity(points[index].x);
+      frame.display_primaries[index].y = chromaticity(points[index].y);
+    }
+    frame.white_point.x = chromaticity(primaries.white.x);
+    frame.white_point.y = chromaticity(primaries.white.y);
+    const auto nits = static_cast<std::uint16_t>(std::clamp(std::lround(wanted.maximum_luminance), 1L, 65535L));
+    frame.max_display_mastering_luminance = nits;
+    frame.min_display_mastering_luminance =
+        static_cast<std::uint16_t>(std::clamp(std::lround(wanted.minimum_luminance * 10000.0), 0L, 65535L));
+    frame.max_cll = nits;
+    frame.max_fall = display.maximum_average > 0.0 ?
+        static_cast<std::uint16_t>(std::clamp(std::lround(std::min(display.maximum_average, wanted.maximum_luminance)),
+                                              1L, 65535L)) : nits;
+    if (drmModeCreatePropertyBlob(device.fd, &metadata, sizeof(metadata), &blob) != 0) {
+      std::fprintf(stderr, "zwwm: %s: could not create the HDR metadata: %s\n", output.output.connector.c_str(),
+                   std::strerror(errno));
+      output.hdr_failed = true;
+      update_hdr(output);
+      return;
+    }
+  }
+  if (output.hdr_blob != 0) drmModeDestroyPropertyBlob(device.fd, output.hdr_blob);
+  output.hdr_blob = blob;
+  output.hdr = wanted;
+  output.needs_modeset = true;
+  output.capture_ready = false;
+  ++output.cursor_serial;
+  if (wanted.active)
+    std::fprintf(stderr, "zwwm: %s: HDR on, SDR white %.0f nits, peak %.0f nits\n", output.output.connector.c_str(),
+                 wanted.sdr_white, wanted.maximum_luminance);
+  else std::fprintf(stderr, "zwwm: %s: HDR off\n", output.output.connector.c_str());
 }
 
 void RuntimeBackend::add_drm_device(const char* path) {
@@ -2104,6 +2366,10 @@ void RuntimeBackend::add_drm_device(const char* path) {
     return;
   }
   device->seat_device_id = restricted_devices_.back().second;
+  if (nvidia_card(device->fd) && !check_nvidia(path)) {
+    close_drm_device(*device);
+    return;
+  }
   if (drmSetClientCap(device->fd, DRM_CLIENT_CAP_UNIVERSAL_PLANES, 1) != 0 ||
       drmSetClientCap(device->fd, DRM_CLIENT_CAP_ATOMIC, 1) != 0) {
     std::fprintf(stderr, "zwwm: DRM %s: atomic KMS is unavailable: %s\n", path, std::strerror(errno));
@@ -2180,6 +2446,14 @@ bool RuntimeBackend::initialize_atomic_output(DrmOutput& output,
     p.max_bpc = bpc.id;
     output.max_bpc_value = std::clamp<std::uint64_t>(device.scanout_bit_depth, bpc.minimum, bpc.maximum);
   }
+  output.hdr_metadata_property =
+      kms_property(device.fd, output.connector_id, DRM_MODE_OBJECT_CONNECTOR, "HDR_OUTPUT_METADATA").id;
+  output.colorspace_property = kms_property(device.fd, output.connector_id, DRM_MODE_OBJECT_CONNECTOR, "Colorspace").id;
+  if (output.colorspace_property != 0) {
+    output.colorspace_default = kms_enum_value(device.fd, output.colorspace_property, "Default", 0);
+    output.colorspace_bt2020 = kms_enum_value(device.fd, output.colorspace_property, "BT2020_RGB", 0);
+  }
+  output.display_color = read_display_color(device.fd, output.connector_id);
   auto* planes = drmModeGetPlaneResources(device.fd);
   if (planes != nullptr) {
     for (std::uint32_t index = 0; index < planes->count_planes; ++index) {
@@ -2421,6 +2695,11 @@ bool RuntimeBackend::commit_atomic_output(DrmOutput& output, std::uint32_t frame
     if (modeset) {
       add(output.connector_id, p.connector_crtc, output.crtc_id);
       if (p.max_bpc != 0) add(output.connector_id, p.max_bpc, output.max_bpc_value);
+      if (output.hdr_metadata_property != 0)
+        add(output.connector_id, output.hdr_metadata_property, output.hdr.active ? output.hdr_blob : 0);
+      if (output.colorspace_property != 0)
+        add(output.connector_id, output.colorspace_property,
+            output.hdr.active ? output.colorspace_bt2020 : output.colorspace_default);
       add(output.crtc_id, p.crtc_mode, output.mode_blob);
       add(output.crtc_id, p.crtc_active, 1);
       add(output.plane_id, p.src_x, 0); add(output.plane_id, p.src_y, 0);
@@ -2458,6 +2737,14 @@ bool RuntimeBackend::commit_atomic_output(DrmOutput& output, std::uint32_t frame
   const auto wanted = output.stage_cursor(config_->output_for(output.output.connector), cursor_x_, cursor_y_,
                                           cursor_visible_);
   bool success = commit(wanted);
+  if (!success && modeset && output.hdr.active) {
+    std::fprintf(stderr, "zwwm: DRM %s: connector %u refused HDR (%s); using SDR\n", device.path.c_str(),
+                 output.connector_id, std::strerror(saved_errno));
+    output.hdr_failed = true;
+    output.hdr_retry = true;
+    update_hdr(output);
+    return false;
+  }
   const int refused = saved_errno;
   if (success) {
     cursor.committed = wanted;
@@ -2493,6 +2780,10 @@ bool RuntimeBackend::disable_atomic_output(DrmOutput& output) {
   add(output.connector_id, p.connector_crtc);
   add(output.crtc_id, p.crtc_active); add(output.crtc_id, p.crtc_mode);
   if (output.cursor.id != 0) { add(output.cursor.id, output.cursor.fb); add(output.cursor.id, output.cursor.crtc); }
+  if (output.hdr_metadata_property != 0) add(output.connector_id, output.hdr_metadata_property);
+  if (output.colorspace_property != 0 &&
+      drmModeAtomicAddProperty(request, output.connector_id, output.colorspace_property, output.colorspace_default) < 0)
+    valid = false;
   const bool success = valid && drmModeAtomicCommit(device.fd, request, DRM_MODE_ATOMIC_ALLOW_MODESET, nullptr) == 0;
   drmModeAtomicFree(request);
   if (success) output.cursor.committed = {};
@@ -2571,6 +2862,17 @@ void RuntimeBackend::rescan_drm_device(DrmDevice& device) {
       candidate.possible_crtcs |= encoder->possible_crtcs;
       if (connector->encoder_id == encoder->encoder_id) candidate.current_crtc = encoder->crtc_id;
       drmModeFreeEncoder(encoder);
+    }
+    if (!configured.enabled) {
+      const bool ours = std::ranges::any_of(device.outputs, [&](const auto& output) {
+        return output != nullptr && (output->connector_id == candidate.connector_id || output->crtc_id == candidate.current_crtc);
+      });
+      if (candidate.current_crtc != 0 && !ours && active_ &&
+          !turn_off_connector(device.fd, candidate.connector_id, candidate.current_crtc))
+        std::fprintf(stderr, "zwwm: DRM %s: could not turn off disabled output %s: %s\n", device.path.c_str(),
+                     candidate.name.c_str(), std::strerror(errno));
+      drmModeFreeConnector(connector);
+      continue;
     }
     candidate.possible_crtcs &= primary_crtcs;
     if (candidate.possible_crtcs != 0) candidates.push_back(std::move(candidate));
@@ -2679,6 +2981,7 @@ void RuntimeBackend::rescan_drm_device(DrmDevice& device) {
   }
   device.outputs = std::move(next);
   drmModeFreeResources(resources);
+  for (auto& output : device.outputs) update_hdr(*output);
   XcursorImages* cursor = XcursorLibraryLoadImages(cursor_shape_.c_str(), cursor_theme_.c_str(), cursor_size_);
   for (auto& output : device.outputs) if (output->cursor_texture == nullptr && device.renderer != nullptr &&
       cursor != nullptr && cursor->nimage > 0 && cursor->images[0] != nullptr) {
@@ -2753,6 +3056,8 @@ void RuntimeBackend::close_drm_output(DrmOutput& output) {
   output.capture_cursor_texture.reset();
   if (output.mode_blob != 0) drmModeDestroyPropertyBlob(device.fd, output.mode_blob);
   output.mode_blob = 0;
+  if (output.hdr_blob != 0) drmModeDestroyPropertyBlob(device.fd, output.hdr_blob);
+  output.hdr_blob = 0;
 }
 
 void RuntimeBackend::close_drm_device(DrmDevice& device) {

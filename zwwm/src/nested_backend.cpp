@@ -91,6 +91,7 @@ struct NestedBackend::Window {
   bool tag_outgoing = false;
   std::string window_shader;
   std::string border_shader;
+  std::optional<renderer::ImageDescription> image_description;
   std::vector<std::uint32_t> pixels;
   renderer::TextureRef texture;
   renderer::TextureRef upload_texture;
@@ -854,6 +855,7 @@ void NestedBackend::present(const ShmBufferView& buffer) {
   window.focused = buffer.focused;
   window.window_shader = buffer.window_shader;
   window.border_shader = buffer.border_shader;
+  window.image_description = buffer.image_description;
   window.opaque = buffer.opaque;
   window.content_ready = buffer.content_ready;
   window.removed = false; window.tag_outgoing = false;
@@ -1012,6 +1014,8 @@ void NestedBackend::repaint_gpu() {
                              0.0F,
                              {window.source_left, window.source_top, window.source_right, window.source_bottom}});
       frame.draws.back().opaque = window.opaque && window.compositor_opacity == 1.0F;
+      if (window.image_description)
+        frame.draws.back().color_transform = renderer::working_space_transform(*window.image_description, false);
       frame.draws.back().background_blur_radius = static_cast<float>(window.background_blur_radius);
       frame.draws.back().background_mask_texture = window.layer_surface;
       frame.draws.back().background_mask_alpha_threshold = window.background_blur_ignore_alpha;
@@ -1085,6 +1089,8 @@ void NestedBackend::repaint_gpu() {
                                window.popup ? std::nullopt : std::optional<renderer::Rect>{content},
                                  (window.popup || root->fullscreen) ? 0.0F : inner_radius});
     frame.draws.back().opaque = window.opaque;
+    if (window.image_description)
+      frame.draws.back().color_transform = renderer::working_space_transform(*window.image_description, false);
     frame.draws.back().shader_role = renderer::ShaderRole::window;
     frame.draws.back().shader_name = window.window_shader;
     frame.draws.back().toplevel_id = window.root_id;

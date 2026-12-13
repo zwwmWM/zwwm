@@ -88,6 +88,7 @@ class RuntimeBackend {
   void rescan_drm_device(DrmDevice& device);
   void rescan_when_idle(DrmDevice& device);
   bool select_scanout_format(DrmDevice& device);
+  void update_hdr(DrmOutput& output);
   bool initialize_atomic_output(DrmOutput& output, const std::vector<std::uint32_t>& reserved_planes);
   bool create_scanout(DrmOutput& output);
   void create_cursor_plane(DrmOutput& output, const std::vector<std::uint32_t>& reserved_planes);
@@ -103,6 +104,7 @@ class RuntimeBackend {
   void page_flip_complete(DrmOutput& output);
   void publish_dmabuf_importer();
   void publish_outputs();
+  [[nodiscard]] DrmOutput* touch_output() const;
   [[nodiscard]] int open_device(const char* path, int flags);
   void close_device(int fd);
 
@@ -140,8 +142,6 @@ class RuntimeBackend {
   std::uint32_t cursor_size_ = 24;
   std::uint32_t output_width_ = 960;
   std::uint32_t output_height_ = 540;
-  std::uint32_t physical_output_width_ = 960;
-  std::uint32_t physical_output_height_ = 540;
   ErrorPopupImage error_popup_;
   std::uint64_t error_popup_generation_ = 0;
   bool error_popup_visible_ = false;

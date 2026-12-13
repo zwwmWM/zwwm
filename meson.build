@@ -134,6 +134,7 @@ protocol_specs = [
   ['cursor-shape', join_paths(wayland_protocols_dir, 'staging/cursor-shape/cursor-shape-v1.zxml')],
   ['tearing-control', join_paths(wayland_protocols_dir, 'staging/tearing-control/tearing-control-v1.zxml')],
   ['explicit-sync', join_paths(wayland_protocols_dir, 'unstable/linux-explicit-synchronization/linux-explicit-synchronization-unstable-v1.zxml')],
+  ['linux-drm-syncobj', join_paths(wayland_protocols_dir, 'staging/linux-drm-syncobj/linux-drm-syncobj-v1.zxml')],
   ['relative-pointer', join_paths(wayland_protocols_dir, 'unstable/relative-pointer/relative-pointer-unstable-v1.zxml')],
   ['pointer-constraints', join_paths(wayland_protocols_dir, 'unstable/pointer-constraints/pointer-constraints-unstable-v1.zxml')],
   ['pointer-gestures', join_paths(wayland_protocols_dir, 'unstable/pointer-gestures/pointer-gestures-unstable-v1.zxml')],
@@ -166,6 +167,7 @@ protocol_specs = [
   ['virtual-keyboard-unstable-v1', join_paths(meson.project_source_root(), 'zwwm-protocols/protocols/virtual-keyboard-unstable-v1.zxml')],
   ['zwwm-edge-swipe-v1', join_paths(meson.project_source_root(), 'zwwm-protocols/protocols/zwwm-edge-swipe-v1.zxml')],
   ['zwwm-capture-access-v1', join_paths(meson.project_source_root(), 'zwwm-protocols/protocols/zwwm-capture-access-v1.zxml')],
+  ['zwwm-hdr-v1', join_paths(meson.project_source_root(), 'zwwm-protocols/protocols/zwwm-hdr-v1.zxml')],
 ]
 
 protocol_server_headers = []
@@ -238,6 +240,8 @@ renderer_inc = include_directories('zwwm-renderer/include')
 zwwm_renderer = static_library(
   'zwwm_renderer',
   [
+    'zwwm-renderer/src/color.cpp',
+    'zwwm-renderer/src/aces.cpp',
     'zwwm-renderer/src/scene.cpp',
     'zwwm-renderer/src/shader_compiler.cpp',
     'zwwm-renderer/src/vulkan.cpp',
@@ -350,6 +354,8 @@ compositor_sources = [
   'zwwm/src/compositor_server_decoration.cpp',
   'zwwm/src/compositor_server_session_lock.cpp',
   'zwwm/src/compositor_server_surface_extensions.cpp',
+  'zwwm/src/compositor_server_hdr.cpp',
+  'zwwm/src/compositor_server_syncobj.cpp',
 ]
 compositor_deps = [
   zwayland_server_dep,
@@ -588,7 +594,7 @@ install_data('zwwm/data/zwwm.desktop', install_dir: get_option('datadir') / 'way
 install_headers('zwwm/include/zwwm/plugin.hpp', subdir: 'zwwm')
 foreach installed_protocol : ['zwwm-layer-shell-v1', 'zwwm-client-connection-v1', 'xwlr-layer-shell-v1',
                               'zwwm-decoration-manager-v1', 'zwwm-virtual-keyboard-v1', 'zwwm-window-manager-v1',
-                              'zwwm-layout-manager-v1']
+                              'zwwm-layout-manager-v1', 'zwwm-hdr-v1']
   custom_target(
     installed_protocol + '-xml',
     input: 'zwwm-protocols/protocols/' + installed_protocol + '.zxml',

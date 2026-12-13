@@ -1,5 +1,6 @@
 #pragma once
 
+#include "zwwm/renderer/color.hpp"
 #include "zwwm/renderer/scene.hpp"
 
 #include <array>
@@ -132,6 +133,7 @@ struct DrawCall {
   bool shared_backdrop = false;
   float shader_time = 0.0F;
   std::optional<DrawGeometry> geometry;
+  std::optional<ColorTransform> color_transform;
 };
 
 struct FramePlan {

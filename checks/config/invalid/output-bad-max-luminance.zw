@@ -1,0 +1,2 @@
+-- expect: max-luminance must be 0 or an integer from 100 to 10000
+outputs = { "DP-1" = { max-luminance = 99 } }

@@ -43,6 +43,7 @@ constexpr std::uint32_t kHasTextureRect = 2U;
 constexpr std::uint32_t kBackgroundOnly = 4U;
 constexpr std::uint32_t kHasClip = 8U;
 constexpr std::uint32_t kStrictClip = 16U;
+constexpr std::uint32_t kColorTransform = 32U;
 
 constexpr int kKawaseDownsample = 0;
 constexpr int kKawaseUpsample = 1;
@@ -90,14 +91,40 @@ struct DrawData {
   std::array<float, 2> padding{};
   std::array<float, 4> target_rect{};
   std::array<std::int32_t, 8> target_textures{};
+  std::array<std::array<float, 4>, 3> color_matrix{{{1.0F, 0.0F, 0.0F, 0.0F}, {0.0F, 1.0F, 0.0F, 0.0F},
+                                                     {0.0F, 0.0F, 1.0F, 0.0F}}};
+  std::array<float, 4> color_input{};
+  std::array<float, 4> color_output{};
+  std::array<float, kViewConstants> color_view{};
 };
 static_assert(offsetof(DrawData, output_size) == 144);
 static_assert(offsetof(DrawData, window_texture) == 192);
 static_assert(offsetof(DrawData, texel_size) == 232);
 static_assert(offsetof(DrawData, target_rect) == 272);
-static_assert(sizeof(DrawData) == 320);
-constexpr VkDeviceSize kDrawSize = 320;
+static_assert(offsetof(DrawData, color_matrix) == 320);
+static_assert(offsetof(DrawData, color_view) == 400);
+static_assert(sizeof(DrawData) == 656);
+constexpr VkDeviceSize kDrawSize = 656;
 constexpr VkFormat kPassFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
+
+void apply_color_transform(DrawData& data, const std::optional<ColorTransform>& transform,
+                           std::int32_t view_table = 0) {
+  if (!transform) return;
+  data.flags |= kColorTransform;
+  for (std::size_t row = 0; row < 3; ++row)
+    data.color_matrix[row] = {transform->matrix[row * 3], transform->matrix[row * 3 + 1], transform->matrix[row * 3 + 2],
+                              0.0F};
+  data.color_input = {static_cast<float>(transform->input), transform->input_exponent, transform->scale, transform->peak};
+  data.color_output = {static_cast<float>(transform->output), transform->output_exponent, 0.0F, 0.0F};
+  data.color_view = transform->view_constants;
+  data.color_view[1] = static_cast<float>(view_table);
+}
+
+VkFormat target_format(TargetFormat format) {
+  if (format == TargetFormat::ten_bit) return kDeepTargetFormat;
+  if (format == TargetFormat::extended) return kPassFormat;
+  return kTextureFormat;
+}
 constexpr std::size_t kPassSlots = 8;
 
 std::array<float, 4> rect_of(const FloatRect& rect) {
@@ -475,6 +502,7 @@ struct VulkanRenderer::State {
   std::vector<Snapshots> snapshots;
   std::uint64_t frame_counter = 0;
   std::unordered_map<VkFormat, bool> blit_support;
+  std::map<const ViewTable*, std::pair<std::shared_ptr<const ViewTable>, TextureRef>> view_tables;
 
   std::optional<Batch> batch;
   std::optional<VkRect2D> scissor;
@@ -850,6 +878,23 @@ struct VulkanRenderer::State {
     return index;
   }
 
+  std::int32_t view_table_index(const std::optional<ColorTransform>& transform) {
+    if (!transform || transform->view_table == nullptr) return 0;
+    const auto& table = transform->view_table;
+    auto found = view_tables.find(table.get());
+    if (found == view_tables.end()) {
+      std::string error;
+      auto image = vlk::Image::create(device, table->width, table->height, kTextureFormat, 0, &error);
+      if (image == nullptr || !image->upload(table->words.data(), table->width, 0, 0, table->width, table->height,
+                                             &error)) {
+        std::fprintf(stderr, "zwwm: could not upload a color view table: %s\n", error.c_str());
+        return 0;
+      }
+      found = view_tables.emplace(table.get(), std::make_pair(table, TextureRef(std::move(image)))).first;
+    }
+    return texture_index(found->second.second);
+  }
+
   void set_target(const TextureRef& target, std::optional<std::array<float, 4>> clear, bool discard = false) {
     if (batch->target == target && !clear && !discard) return;
     end_rendering();
@@ -1016,7 +1061,8 @@ struct VulkanRenderer::State {
     if (target == nullptr || (target->usage() & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) == 0 || target->external())
       return false;
     // A 10-bit target keeps its precision in the copy.
-    const VkFormat format = target->format() == kDeepTargetFormat ? kDeepTargetFormat : kTextureFormat;
+    const VkFormat format = target->format() == kDeepTargetFormat || target->format() == kPassFormat ?
+                            target->format() : kTextureFormat;
     const bool same_format = target->format() == format;
     if (!same_format && !supports_blit(target->format())) return false;
     if (destination == nullptr || destination->width() != target->width() || destination->height() != target->height() ||
@@ -1291,9 +1337,21 @@ TextureRef VulkanRenderer::create_target(Size size, bool ten_bit) {
   return state_->make_target(size.width, size.height, &last_error_, ten_bit ? kDeepTargetFormat : kTextureFormat);
 }
 
+TextureRef VulkanRenderer::create_target(Size size, TargetFormat format) {
+  if (!ready() || size.width == 0 || size.height == 0) return nullptr;
+  return state_->make_target(size.width, size.height, &last_error_, target_format(format));
+}
+
+TargetFormat VulkanRenderer::format_of(const TextureRef& texture) {
+  if (texture == nullptr) return TargetFormat::standard;
+  if (texture->format() == kDeepTargetFormat) return TargetFormat::ten_bit;
+  if (texture->format() == kPassFormat) return TargetFormat::extended;
+  return TargetFormat::standard;
+}
+
 TextureRef VulkanRenderer::snapshot(const TextureRef& source) {
   if (!ready() || source == nullptr) return nullptr;
-  auto copy_target = create_target({source->width(), source->height()}, source->format() == kDeepTargetFormat);
+  auto copy_target = create_target({source->width(), source->height()}, format_of(source));
   if (copy_target == nullptr || !copy(source, copy_target)) return nullptr;
   const bool own_batch = !recording();
   if (own_batch && !begin()) return nullptr;
@@ -1343,7 +1401,8 @@ bool VulkanRenderer::submit(bool wait) {
   return true;
 }
 
-bool VulkanRenderer::copy(const TextureRef& source, const TextureRef& target) {
+bool VulkanRenderer::copy(const TextureRef& source, const TextureRef& target,
+                          const std::optional<ColorTransform>& transform) {
   if (!ready() || source == nullptr || target == nullptr) return false;
   const bool own_batch = !recording();
   if (own_batch && !begin()) return false;
@@ -1354,6 +1413,7 @@ bool VulkanRenderer::copy(const TextureRef& source, const TextureRef& target) {
   DrawData data;
   data.draw_rect = {0.0F, 0.0F, static_cast<float>(target->width()), static_cast<float>(target->height())};
   data.flags = kHasTexture;
+  apply_color_transform(data, transform);
   data.window_texture = state.texture_index(source);
   if (!state.draw(state.surface, data, false)) {
     last_error_ = "could not record a Vulkan copy";
@@ -1410,8 +1470,10 @@ bool VulkanRenderer::render(const FramePlan& frame, const TextureRef& target,
     if (snapshots.kawase.size() < sizes.size()) snapshots.kawase.resize(sizes.size());
     for (std::size_t index = 0; index < sizes.size(); ++index) {
       auto& level = snapshots.kawase[index];
-      if (level == nullptr || level->width() != sizes[index].width || level->height() != sizes[index].height)
-        level = state.make_target(sizes[index].width, sizes[index].height);
+      if (level == nullptr || level->width() != sizes[index].width || level->height() != sizes[index].height ||
+          (level->format() == kPassFormat) != (state.batch->target->format() == kPassFormat))
+        level = state.make_target(sizes[index].width, sizes[index].height, nullptr,
+                                  state.batch->target->format() == kPassFormat ? kPassFormat : kTextureFormat);
       if (level == nullptr) return false;
     }
     const auto pass = [&](const TextureRef& source, Size source_size, const TextureRef& destination, float offset,
@@ -1504,6 +1566,8 @@ bool VulkanRenderer::render(const FramePlan& frame, const TextureRef& target,
     data.flags = (sample_surface ? kHasTexture : 0U) | (draw.texture_bounds ? kHasTextureRect : 0U) |
                  (background_only ? kBackgroundOnly : 0U) | (draw.clip_bounds ? kHasClip : 0U) |
                  (draw.strict_clip ? kStrictClip : 0U);
+    if (sample_surface && !background_only)
+      apply_color_transform(data, draw.color_transform, state.view_table_index(draw.color_transform));
     if (sample_surface) data.window_texture = state.texture_index(draw.texture);
     if (background_only) data.blurred_backdrop_texture = state.texture_index(snapshots.background);
     if (draw.clip_bounds) {
@@ -1666,6 +1730,8 @@ bool VulkanRenderer::render(const FramePlan& frame, const TextureRef& target,
     data.texture_transform = static_cast<std::int32_t>(draw.texture_transform);
     data.flags = (draw.texture != nullptr ? kHasTexture : 0U) | (draw.texture_bounds ? kHasTextureRect : 0U) |
                  (draw.clip_bounds ? kHasClip : 0U) | (draw.strict_clip ? kStrictClip : 0U);
+    if (draw.texture != nullptr)
+      apply_color_transform(data, draw.color_transform, state.view_table_index(draw.color_transform));
     data.window_texture = state.texture_index(draw.texture);
     data.backdrop_texture = state.texture_index(snapshots.reflection);
     data.blurred_backdrop_texture = state.texture_index(blurred_backdrop_ready ? snapshots.background : snapshots.reflection);

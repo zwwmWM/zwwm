@@ -411,6 +411,43 @@ void parse_output_config(const lang::Value::Object& object, OutputConfig& output
       error(diagnostics, location,
             field_prefix + "transform must be \"normal\", \"90\", \"180\", or \"270\"");
   }
+  if (const auto* value = lang::find_field(object, "hdr"); value != nullptr) {
+    const auto* enabled = lang::as_boolean(*value);
+    if (enabled == nullptr) error(diagnostics, location, field_prefix + "hdr must be true or false");
+    else output.hdr = *enabled;
+  }
+  if (const auto* value = lang::find_field(object, "sdr-white"); value != nullptr) {
+    const auto* nits = lang::as_integer(*value);
+    if (nits == nullptr || *nits < 80 || *nits > 1000)
+      error(diagnostics, location, field_prefix + "sdr-white must be an integer from 80 to 1000");
+    else output.sdr_white = static_cast<std::uint32_t>(*nits);
+  }
+  if (const auto* value = lang::find_field(object, "max-luminance"); value != nullptr) {
+    const auto* nits = lang::as_integer(*value);
+    if (nits == nullptr || (*nits != 0 && (*nits < 100 || *nits > 10000)))
+      error(diagnostics, location, field_prefix + "max-luminance must be 0 or an integer from 100 to 10000");
+    else output.max_luminance = static_cast<std::uint32_t>(*nits);
+  }
+  if (const auto* value = lang::find_field(object, "enabled"); value != nullptr) {
+    const auto* enabled = lang::as_boolean(*value);
+    if (enabled == nullptr) error(diagnostics, location, field_prefix + "enabled must be true or false");
+    else if (field_prefix == "output.") error(diagnostics, location, "output.enabled can only be set in an outputs entry");
+    else output.enabled = *enabled;
+  }
+  if (const auto* value = lang::find_field(object, "touch"); value != nullptr) {
+    const auto* touch = lang::as_boolean(*value);
+    if (touch == nullptr) error(diagnostics, location, field_prefix + "touch must be true or false");
+    else output.touch = *touch;
+  }
+  if (const auto* value = lang::find_field(object, "position"); value != nullptr) {
+    const auto* text = lang::as_string(*value);
+    const auto position = text == nullptr ? std::nullopt : parse_output_position(*text);
+    if (field_prefix == "output.")
+      error(diagnostics, location, "output.position can only be set in an outputs entry");
+    else if (!position)
+      error(diagnostics, location, field_prefix + "position must be \"X,Y\" with X and Y from -100000 to 100000");
+    else output.position = position;
+  }
 }
 
 std::optional<KeyAction> key_action(std::string_view text) {
@@ -427,6 +464,8 @@ std::optional<KeyAction> key_action(std::string_view text) {
   if (text == "zoomin") return KeyAction::zoomin;
   if (text == "zoomout") return KeyAction::zoomout;
   if (text == "movecluster") return KeyAction::movecluster;
+  if (text == "focusoutput") return KeyAction::focusoutput;
+  if (text == "movetooutput") return KeyAction::movetooutput;
   if (text == "external") return KeyAction::external;
   if (text == "pan") return KeyAction::pan;
   if (text == "leftclick") return KeyAction::leftclick;
@@ -450,6 +489,23 @@ bool parse_rule_size(std::string_view text, WindowRule& rule) {
 }
 
 }  // namespace
+
+std::optional<std::array<std::int32_t, 2>> parse_output_position(std::string_view text) {
+  const auto comma = text.find(',');
+  if (comma == std::string_view::npos) return std::nullopt;
+  std::array<std::int32_t, 2> position{};
+  const auto parse = [](std::string_view part, std::int32_t& value) {
+    const auto parsed = std::from_chars(part.data(), part.data() + part.size(), value);
+    return !part.empty() && parsed.ec == std::errc{} && parsed.ptr == part.data() + part.size() &&
+           value >= -100000 && value <= 100000;
+  };
+  if (!parse(text.substr(0, comma), position[0]) || !parse(text.substr(comma + 1), position[1])) return std::nullopt;
+  return position;
+}
+
+bool valid_output_target(std::string_view text) {
+  return !text.empty() && text.find_first_of(" \t\n,") == std::string_view::npos;
+}
 
 std::string default_shader_source(std::string_view filename) {
   const auto installed = std::filesystem::path(ZWWM_DATA_DIR) / "shaders" / filename;
@@ -694,6 +750,12 @@ RuntimeConfigResult compile_runtime_config(const lang::Config& parsed) {
     if ((*typed_action == KeyAction::tag || *typed_action == KeyAction::movetotag) &&
         (*argument < "1" || *argument > "9" || argument->size() != 1)) {
       error(result.diagnostics, item.location, "tag action argument must be 1..9");
+      continue;
+    }
+    if ((*typed_action == KeyAction::focusoutput || *typed_action == KeyAction::movetooutput) &&
+        !valid_output_target(*argument)) {
+      error(result.diagnostics, item.location,
+            "output action argument must be left, right, up, down, next, previous, or a connector name");
       continue;
     }
     Keybinding binding{*modifiers, *key, *typed_action, *argument};

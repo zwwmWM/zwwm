@@ -7,7 +7,7 @@ Daily driven for months by me and a few others; it is stable.
 ## Features
 
 - Atomic DRM/KMS and nested Wayland backends
-- Vulkan 1.3 renderer with zero-copy DMA-BUF clients and implicit sync
+- Vulkan 1.3 renderer with zero-copy DMA-BUF clients, implicit sync and explicit sync (`linux-drm-syncobj-v1`)
 - libinput and XKB keyboard support
 - Touchscreen input and a native virtual-keyboard protocol for on-screen keyboard clients
 - Master-stack tiling, floating windows, fullscreen, tags and a tag overview
@@ -96,6 +96,11 @@ Start `zwwm-session` from a TTY or display manager. It needs atomic KMS and
 works without systemd: seat access goes through libseat (`LIBSEAT_BACKEND=logind`
 for elogind) and a D-Bus session is started if none exists.
 The default config is `zwwm/data/config.zw`.
+
+On NVIDIA, load the driver with `nvidia-drm.modeset=1`; zwwm skips an NVIDIA
+card without it and says why. Driver 555 or newer brings explicit sync, which
+keeps GPU apps and Xwayland from flickering; zwwm offers it to apps whenever
+the kernel supports timeline syncobjs.
 
 ## Control
 

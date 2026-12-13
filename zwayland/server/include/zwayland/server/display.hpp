@@ -91,6 +91,10 @@ class Client {
   // Flushes queued outgoing messages.
   void flush();
 
+  void hold() { held_ = true; }
+  [[nodiscard]] bool held() const { return held_; }
+  [[nodiscard]] bool resume();
+
   // Allocates a server-side object id (>= 0xff000000).
   [[nodiscard]] std::uint32_t alloc_id();
 
@@ -136,6 +140,7 @@ class Client {
   friend class Display;
   void queued_output(bool ok);
   void reap();
+  bool dispatch_buffered();
 
   wire::ObjectMap<Resource> resources_;
   // Resources destroyed mid-dispatch stay allocated until the dispatch unwinds.
@@ -148,6 +153,7 @@ class Client {
   bool destroying_ = false;
   bool dirty_ = false;
   bool write_armed_ = false;
+  bool held_ = false;
   pid_t pid_ = 0;
   uid_t uid_ = 0;
   gid_t gid_ = 0;

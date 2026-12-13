@@ -1,0 +1,2 @@
+-- expect: sdr-white must be an integer from 80 to 1000
+outputs = { "DP-1" = { sdr-white = 1001 } }

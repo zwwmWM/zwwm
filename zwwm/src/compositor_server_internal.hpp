@@ -51,6 +51,10 @@ struct XdgSurfaceState;
 struct DialogState;
 struct PopupState;
 struct ViewportState;
+struct SyncobjSurface;
+struct SyncDevice;
+struct SyncTimeline;
+struct SyncPoint { std::shared_ptr<SyncTimeline> timeline; std::uint64_t point = 0; };
 struct FractionalScaleState;
 struct LayerSurfaceState;
 struct LockSurfaceState;
@@ -76,6 +80,7 @@ struct OutputState {
   std::array<CanvasViewport, 9> canvas_viewports;
   bool retired = false;
   bool powered = true;
+  std::vector<zwayland::server::Resource*> hdr_resources;
 };
 
 struct Observer {
@@ -134,9 +139,11 @@ struct Buffer {
   // Scanout holds delay wl_buffer.release until the display stops reading the buffer.
   std::uint32_t holds = 0;
   bool release_deferred = false;
+  std::vector<SyncPoint> release_points;
 };
 Buffer* buffer_by_id(std::uint64_t id);
 struct DmabufState { std::vector<std::pair<std::uint32_t, std::uint64_t>> formats; std::optional<dev_t> main_device; };
+std::shared_ptr<SyncDevice> open_sync_device(dev_t device);
 using Rect = layout::CanvasRect;
 struct RegionState { std::vector<Rect> rects; };
 
@@ -164,6 +171,10 @@ struct SurfaceState {
   zwayland::server::Resource* subsurface = nullptr;
   std::vector<SurfaceState*> children; std::int32_t x = 0, y = 0; Observer* observer = nullptr; std::uint64_t id = 0; std::uint64_t root_order = 0; std::uint64_t stack_order = 0;
   ViewportState* viewport = nullptr; FractionalScaleState* fractional_scale = nullptr;
+  SyncobjSurface* syncobj = nullptr;
+  struct HdrSurfaceState* hdr_surface = nullptr;
+  std::optional<renderer::ImageDescription> pending_image_description, current_image_description;
+  bool image_description_changed = false;
   OutputId entered_output;
   ViewportConfig pending_viewport, current_viewport; bool viewport_changed = false;
   std::int32_t pending_buffer_scale = 1, current_buffer_scale = 1; bool buffer_scale_changed = false;
@@ -231,6 +242,7 @@ struct ProtocolGlobals {
   zwayland::server::Display* display = nullptr;
   std::uint32_t viewporter = 0;
   std::uint32_t fractional_scale_manager = 0;
+  std::uint32_t hdr_manager = 0;
   std::uint32_t layer_shell = 0;
   std::uint32_t focus_grab_manager = 0;
   std::uint32_t zwwm_decoration_manager = 0;
@@ -438,6 +450,16 @@ void surface_global_from_local(const SurfaceState* surface, std::int32_t local_x
 SurfaceState* compositor_surface_from_resource(zwayland::server::Resource* resource);
 void bind_viewporter(zwayland::server::Client*, void*, std::uint32_t, std::uint32_t);
 void bind_fractional_scale_manager(zwayland::server::Client*, void*, std::uint32_t, std::uint32_t);
+void bind_hdr_manager(zwayland::server::Client*, void*, std::uint32_t, std::uint32_t);
+void bind_syncobj_manager(zwayland::server::Client*, void*, std::uint32_t, std::uint32_t);
+bool syncobj_commit(SurfaceState* surface);
+bool syncobj_hold(SurfaceState* surface);
+void commit_held_surface(SurfaceState* surface);
+void syncobj_surface_destroyed(SurfaceState* surface);
+void signal_release_points(Buffer* buffer);
+void send_preferred_hdr(SurfaceState* surface);
+void hdr_output_changed(Observer* observer, OutputState* output);
+void detach_hdr_outputs(OutputState* output);
 void send_buffer_release(Buffer* buffer);
 void unref_buffer(Buffer* buffer);
 void bind_shm(zwayland::server::Client*, void*, std::uint32_t, std::uint32_t);

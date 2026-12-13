@@ -1,0 +1,2 @@
+-- expect: enabled must be true or false
+outputs = { "DP-1" = { enabled = "no" } }

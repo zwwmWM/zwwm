@@ -16,6 +16,8 @@ namespace zwwm::vlk { class Device; }
 
 namespace zwwm::renderer {
 
+enum class TargetFormat : std::uint8_t { standard, ten_bit, extended };
+
 class VulkanRenderer {
  public:
   VulkanRenderer();
@@ -46,13 +48,16 @@ class VulkanRenderer {
   [[nodiscard]] TextureRef snapshot(const TextureRef& source);
   // ten_bit: A2B10G10R10 (XBGR2101010 words on readback) instead of B8G8R8A8, for 10-bit outputs.
   [[nodiscard]] TextureRef create_target(Size size, bool ten_bit = false);
+  [[nodiscard]] TextureRef create_target(Size size, TargetFormat format);
+  [[nodiscard]] static TargetFormat format_of(const TextureRef& texture);
 
   // render() and copy() outside begin()/submit() submit immediately.
   [[nodiscard]] bool begin();
   [[nodiscard]] bool recording() const;
   [[nodiscard]] bool render(const FramePlan& frame, const TextureRef& target,
                             std::optional<std::array<float, 4>> clear = std::nullopt);
-  [[nodiscard]] bool copy(const TextureRef& source, const TextureRef& target);
+  [[nodiscard]] bool copy(const TextureRef& source, const TextureRef& target,
+                          const std::optional<ColorTransform>& transform = std::nullopt);
   [[nodiscard]] bool submit(bool wait = false);
 
   // Renders an isolated frame into top-down XRGB8888 CPU storage. read_pixels gives the

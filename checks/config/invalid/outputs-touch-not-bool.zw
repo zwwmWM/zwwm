@@ -1,0 +1,2 @@
+-- expect: touch must be true or false
+outputs = { "eDP-1" = { touch = 1 } }

@@ -140,6 +140,8 @@ bind = $MOD, scrollback, zoomin, ""
 bind = $MOD, scrollforward, zoomout, ""
 bind = $MOD, Left, focus, "left"
 bind = $MOD, G, movecluster, ""
+bind = $MOD, period, focusoutput, "next"
+bind = "Mod4+Shift", period, movetooutput, "next"
 bind = , Home, exec, "jes-cli screenpicker"
 bind = , Print, exec, "zwwm-screenshot"
 bind = Shift, Print, exec, "zwwm-screenshot output"
@@ -154,6 +156,8 @@ bind = , left, rightclick, "echo left clicked"
 | `reload` | Ignored | Reloads the active configuration. |
 | `exit` | Ignored | Exits zwwm. |
 | `focus` | Empty or `"left"`, `"right"`, `"up"`, `"down"` | Empty cycles focus. A direction selects the nearest visible window on the same output and centers the canvas camera on it. Click and Tab focus do not recenter. |
+| `focusoutput` | `"left"`, `"right"`, `"up"`, `"down"`, `"next"`, `"previous"` or a connector name | Moves the pointer to the center of that monitor and focuses its newest visible window. `next` and `previous` follow connector-name order and wrap around. |
+| `movetooutput` | Same as `focusoutput` | Moves the focused window to that monitor's active tag, keeping its floating position relative to the monitor, and follows it. |
 | `movecluster` | Empty | Arm the focused canvas window and its connected nearby windows; left-drag moves the group together. Press again before dragging to cancel. |
 | `killactive` | Ignored | Requests that the focused window close. |
 | `killsession` | Ignored | Terminates the compositor session, currently equivalent to `exit`. |
@@ -724,9 +728,7 @@ outputs = {
 ```
 
 Each named entry inherits unspecified fields from `output`. Explicit full-name
-entries take precedence over short-name entries. Monitors are arranged
-horizontally in connector-name order; `outputs` changes their settings, not
-their placement. Scale and transform apply on live reload; mode and bit-depth
+entries take precedence over short-name entries. Scale and transform apply on live reload; mode and bit-depth
 changes require restarting zwwm. The DRM scanout bit depth is shared by outputs
 on the same graphics card. A 10-bit output is also composed at 10 bits, and its
 captures keep them: screencopy offers `XBGR2101010` beside `XRGB8888`, and
@@ -738,12 +740,72 @@ captures keep them: screencopy offers `XBGR2101010` beside `XRGB8888`, and
 | `scale-per-mille` | `1000` | `250..8000`; `1250` means 1.25 scale |
 | `bit-depth` | `8` | `8` or `10` |
 | `transform` | `"normal"` | `"normal"`, `"90"`, `"180"`, `"270"` |
+| `hdr` | `false` | `true` or `false` |
+| `sdr-white` | `203` | `80..1000` nits |
+| `max-luminance` | `0` | `0` or `100..10000` nits; `0` reads the display's EDID |
+| `enabled` | `true` | `true` or `false`; only in `outputs` entries |
+| `position` | Automatic | `"X,Y"` in logical pixels, `-100000..100000`; only in `outputs` entries |
+| `touch` | `false` | `true` or `false` |
 
 Refresh rates may contain decimals:
 
 ```zw
 output = { mode = "1920x1080@179.82" scale-per-mille = 1000 bit-depth = 10 transform = "normal" }
 ```
+
+### Placement
+
+Without `position`, monitors are placed left to right in connector-name order.
+`position` puts a monitor's top-left corner at a point in the shared logical
+space; sizes there are after scale and transform. Monitors without a position
+follow to the right of the positioned ones. zwwm moves the whole layout so its
+top-left corner is at `0,0`, and logs a warning when two monitors overlap.
+
+```zw
+outputs = {
+  "DP-1" = { mode = "2560x1440@144" position = "0,0" }
+  "eDP-1" = { scale-per-mille = 1500 position = "320,1440" touch = true }
+  "HDMI-A-1" = { enabled = false }
+}
+```
+
+`enabled = false` leaves a monitor dark and out of the layout, and live reload
+turns it off or back on. When a monitor goes away, its windows move to the
+active monitor and go back when it returns, unless you moved them meanwhile.
+
+Touchscreens, tablets and other absolute pointing devices act on one monitor:
+the one with `touch = true`, else the built-in panel (`eDP`, `LVDS` or `DSI`),
+else the first by connector name. They follow that monitor's scale and
+transform.
+
+### HDR
+
+`hdr = true` drives an output in HDR10: BT.2020 colors with the PQ curve and
+HDR metadata sent to the display. The display's EDID must list PQ support, and
+the graphics driver must offer the connector's `HDR_OUTPUT_METADATA` property;
+otherwise zwwm logs why and keeps the output in SDR. HDR forces 10-bit
+scanout on that graphics card, so enabling it on a card that started at 8
+bits takes a restart. If the display refuses the HDR mode, zwwm falls back to
+SDR and logs it.
+
+SDR windows, the wallpaper and the cursor are shown at `sdr-white` nits, so
+they look the same as in SDR. HDR content brighter than that keeps its
+brightness up to `max-luminance` and is rolled off above it. With
+`max-luminance = 0` zwwm uses the peak the display reports, or 1000 nits when
+it reports none. `sdr-white` and `max-luminance` apply on live reload.
+
+```zw
+outputs = {
+  "DP-1" = { hdr = true sdr-white = 240 max-luminance = 0 }
+}
+```
+
+Apps tag HDR content with the `zwwm-hdr-v1` protocol; untagged windows are
+treated as sRGB. The protocol also takes ACES content (ACES2065-1, ACEScg,
+ACEScc and ACEScct) and lets an app pick the ACES 1.3 or ACES 2.0 view, like
+the ACES views in Blender. ACES 2.0 renders for `max-luminance` on HDR outputs
+and for 100 nits in SDR; ACES 1.3 is always an SDR view. Screenshots and screencopy of an HDR output are converted to
+SDR and clip highlights above `sdr-white`.
 
 ## Mobile
 
@@ -949,7 +1011,6 @@ after changing the requested DRM mode or bit depth.
 ## Current Caveats
 
 - Configuration compatibility is not guaranteed yet.
-- Monitor placement is automatic and does not currently support explicit positions.
 - Input-method popup surfaces (candidate windows) are accepted but not drawn yet.
 - Unknown settings produce diagnostics; misspelled fields should not be relied
   upon being ignored.

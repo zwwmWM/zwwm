@@ -76,6 +76,8 @@ add_library(zwwm_compositor STATIC
   src/compositor_server_decoration.cpp
   src/compositor_server_session_lock.cpp
   src/compositor_server_surface_extensions.cpp
+  src/compositor_server_hdr.cpp
+  src/compositor_server_syncobj.cpp
 )
 target_include_directories(zwwm_compositor PUBLIC include)
 target_link_libraries(zwwm_compositor PUBLIC zwayland-server PkgConfig::XKBCOMMON zwwm::protocol_metadata zwwm::runtime_config zwwm::master_stack zwwm::canvas zwwm::focus_fibonacci zwwm::camera zwwm::renderer)

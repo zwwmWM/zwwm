@@ -1,18 +1,17 @@
 --- a/zwwm/src/compositor_server_buffers.cpp
 +++ b/zwwm/src/compositor_server_buffers.cpp
-@@ -8,11 +8,9 @@
+@@ -8,10 +8,8 @@
  #include <cstring>
  #include <fcntl.h>
  #include <limits>
 -#include <linux/memfd.h>
- #include <new>
  #include <sys/mman.h>
  #include <sys/stat.h>
 -#include <sys/syscall.h>
  #include <unistd.h>
  #include <unordered_map>
  #include <utility>
-@@ -316,8 +314,7 @@
+@@ -302,8 +300,7 @@
  static_assert(sizeof(FormatTableEntry) == 16);
  
  UniqueFd create_format_table(const DmabufState& state) {

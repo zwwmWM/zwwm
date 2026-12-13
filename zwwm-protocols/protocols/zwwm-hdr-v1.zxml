@@ -1,0 +1,174 @@
+protocol zwwm_hdr_v1;
+
+copyright R"(
+SPDX-FileCopyrightText: 2026 binarylinuxx
+SPDX-License-Identifier: BSD-3-Clause
+)";
+
+/// zwwm HDR and wide color
+///
+/// Reports what each output shows and lets a client say how the pixels of a
+/// surface are encoded. A surface without an encoding is sRGB with an 80
+/// cd/m² white. zwwm converts every surface to its output, so SDR and HDR
+/// windows share one screen and SDR white stays at the output's sdr_white.
+interface zwwm_hdr_manager_v1 version 1 {
+  enum error {
+    surface_exists = 0,   ///< the surface already has a zwwm_hdr_surface_v1
+    invalid_surface = 1,  ///< surface is not a live client-owned wl_surface
+  }
+
+  /// how signal values map to light
+  ///
+  /// srgb, linear and scrgb also take values below 0.0 and above 1.0.
+  enum transfer {
+    srgb = 0,     ///< sRGB piecewise curve, 1.0 is peak
+    linear = 1,   ///< linear light, 1.0 is peak
+    gamma = 2,    ///< pure power curve with the given exponent, 1.0 is peak
+    pq = 3,       ///< SMPTE ST 2084 and BT.2100 PQ, absolute up to 10000 cd/m²
+    hlg = 4,      ///< BT.2100 hybrid log-gamma, 1.0 is peak
+    bt1886 = 5,   ///< BT.1886 display curve, power 2.4
+    gamma22 = 6,  ///< power 2.2, as most SDR monitors decode
+    gamma28 = 7,  ///< power 2.8, BT.470 System B and G
+    scrgb = 8,    ///< Windows scRGB and Vulkan extended sRGB linear, 1.0 is 80 cd/m²
+    acescc = 9,   ///< ACEScc logarithmic encoding, ACES S-2014-003
+    acescct = 10, ///< ACEScct logarithmic encoding with a linear toe, ACES S-2016-001
+  }
+
+  /// color primaries and white point
+  enum primaries {
+    bt709 = 0,         ///< sRGB and BT.709
+    bt2020 = 1,        ///< BT.2020 and BT.2100
+    display_p3 = 2,    ///< P3 with a D65 white
+    dci_p3 = 3,        ///< P3 with the DCI white
+    adobe_rgb = 4,     ///< Adobe RGB (1998)
+    pal = 5,           ///< BT.601 625 lines, PAL and SECAM
+    pal_m = 6,         ///< BT.470 System M
+    ntsc = 7,          ///< BT.601 525 lines and SMPTE 170M
+    generic_film = 8,  ///< H.273 generic film, illuminant C
+    aces_ap0 = 9,      ///< ACES AP0 with the ACES white, as in ACES2065-1
+    aces_ap1 = 10,     ///< ACES AP1 with the ACES white, as in ACEScg, ACEScc and ACEScct
+  }
+
+  /// how decoded values become display light
+  ///
+  /// none shows decoded values as display light. The ACES views treat them
+  /// as scene light, convert them to ACES2065-1 and render them for the
+  /// output the way the ACES views of the same names in Blender do.
+  enum view {
+    none = 0,      ///< no view transform
+    aces_1_3 = 1,  ///< ACES 1.3 reference rendering with the 100 cd/m² sRGB output
+    aces_2_0 = 2,  ///< ACES 2.0 output transform for the output's peak
+  }
+
+  request ~destroy();
+
+  /// watch the color state of an output
+  ///
+  /// The state is sent right away and again whenever it changes.
+  request get_output(new<zwwm_hdr_output_v1> id, object<wl_output> output);
+
+  /// describe the pixels of a surface
+  ///
+  /// One object per surface. Destroying the manager does not destroy it.
+  request get_surface(new<zwwm_hdr_surface_v1> id, object<wl_surface> surface);
+}
+
+/// color state of one output
+interface zwwm_hdr_output_v1 version 1 {
+  request ~destroy();
+
+  /// whether the output is driven in HDR
+  ///
+  /// When enabled is 0 the output shows sRGB and the luminance event
+  /// reports an 80 cd/m² white and peak.
+  event hdr(uint enabled);
+
+  /// output luminances
+  ///
+  /// sdr_white is where SDR white and untagged surfaces land, peak is the
+  /// brightest level the output shows, both in cd/m². minimum is cd/m²
+  /// multiplied by 10000.
+  event luminance(uint sdr_white, uint peak, uint minimum);
+
+  /// end of a state update
+  event done();
+}
+
+/// encoding of one surface
+///
+/// Encoding and luminance are double-buffered and take effect on the next
+/// wl_surface.commit. Destroying this object returns the surface to sRGB on
+/// the next commit. When the wl_surface is destroyed this object is inert.
+interface zwwm_hdr_surface_v1 version 1 {
+  enum error {
+    inert = 0,              ///< the wl_surface no longer exists
+    invalid_transfer = 1,   ///< unknown transfer or exponent out of range
+    invalid_primaries = 2,  ///< unknown primaries
+    invalid_luminance = 3,  ///< white or peak is zero, or minimum is not below maximum
+    invalid_view = 4,       ///< unknown view
+  }
+
+  request ~destroy();
+
+  /// set the encoding
+  ///
+  /// exponent is the power curve exponent multiplied by 10000 and must be
+  /// from 10000 to 100000 when transfer is gamma; it is ignored otherwise.
+  /// Setting an encoding also resets the luminance to the defaults of the
+  /// transfer: white 203 and peak 10000 for pq, white 203 and peak 1000 for
+  /// hlg, white 203 and peak 80 for scrgb, white 100 and peak 100 for
+  /// bt1886, white 80 and peak 80 for the others.
+  request set_encoding(uint<zwwm_hdr_manager_v1.transfer> transfer,
+                       uint<zwwm_hdr_manager_v1.primaries> primaries, uint exponent);
+
+  /// set the luminance of the signal
+  ///
+  /// white is the signal level of reference white and peak the level of
+  /// 1.0, both in cd/m². The content's white is shown at the output's
+  /// sdr_white and brighter levels keep their ratio to it, rolled off near
+  /// the output peak. peak is ignored for pq.
+  request set_luminance(uint white, uint peak);
+
+  /// set primaries from chromaticities
+  ///
+  /// Replaces the primaries of the encoding with CIE 1931 xy coordinates
+  /// multiplied by 1000000, for content whose primaries have no name here.
+  /// The red, green and blue points must not lie on one line.
+  request set_primaries(int r_x, int r_y, int g_x, int g_y, int b_x, int b_y, int w_x, int w_y);
+
+  /// describe the mastering display
+  ///
+  /// HDR10 static metadata from the content: the primaries of the display it
+  /// was graded on, multiplied by 1000000, and its luminance range, minimum
+  /// in cd/m² multiplied by 10000 and maximum in cd/m². It is a hint and
+  /// does not change how the surface is shown in this version.
+  request set_mastering(int r_x, int r_y, int g_x, int g_y, int b_x, int b_y, int w_x, int w_y,
+                        uint min_lum, uint max_lum);
+
+  /// describe the content light levels
+  ///
+  /// HDR10 MaxCLL and MaxFALL in cd/m², 0 when unknown. max_fall must not
+  /// exceed max_cll. Like set_mastering it is a hint.
+  request set_content_light(uint max_cll, uint max_fall);
+
+  /// pick a view transform
+  ///
+  /// Double-buffered like the encoding, and kept when the encoding changes.
+  /// With a view other than none the luminance of the encoding is ignored.
+  /// The linear transfer with aces_ap0 primaries is ACES2065-1 and with
+  /// aces_ap1 primaries ACEScg. aces_1_3 renders for a 100 cd/m² sRGB
+  /// display and is shown at the output's sdr_white. aces_2_0 renders for
+  /// 100 cd/m² on SDR outputs, and on HDR outputs for the output's peak
+  /// in absolute cd/m², limited to Display P3 primaries.
+  request set_view(uint<zwwm_hdr_manager_v1.view> view);
+
+  /// return the surface to sRGB without a view on the next commit
+  request reset();
+
+  /// the encoding that suits the surface's output
+  ///
+  /// Sent right away and whenever the surface moves to another output or
+  /// its output changes. Content in this encoding needs no conversion.
+  event preferred(uint<zwwm_hdr_manager_v1.transfer> transfer,
+                  uint<zwwm_hdr_manager_v1.primaries> primaries, uint white, uint peak);
+}

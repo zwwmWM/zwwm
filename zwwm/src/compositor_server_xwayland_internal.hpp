@@ -65,6 +65,8 @@ struct XwaylandSurfaceState {
   std::uint64_t serial = 0;
   XwaylandWindow* window = nullptr;
   OutputId output;
+  OutputId home_output, evacuated_to;
+  std::uint8_t home_tag = 1;
   Rect tile_bounds{0, 0, 0, 0};
   Rect content_bounds{0, 0, 0, 0};
   Rect floating_bounds{0, 0, 0, 0};
