@@ -105,7 +105,7 @@ ProtocolGlobals& ProtocolGlobals::operator=(zwayland::server::Display* next) {
           bind_fractional_scale_manager(&client, data, bound_version, id);
         });
     hdr_manager = next->add_global(
-        &protocol::zwwm_hdr_manager_v1_interface, 1,
+        &protocol::zwwm_hdr_manager_v1_interface, 2,
         [data = observer](zwayland::server::Client& client, std::uint32_t bound_version, std::uint32_t id) {
           bind_hdr_manager(&client, data, bound_version, id);
         });
@@ -3802,7 +3802,9 @@ void CompositorServer::set_outputs(std::vector<OutputInfo> outputs) {
     if (found != impl_->outputs.end()) {
       const auto& old = (*found)->info;
       const bool color_changed = old.hdr != info.hdr || old.sdr_white != info.sdr_white ||
-                                 old.max_luminance != info.max_luminance || old.min_luminance != info.min_luminance;
+                                 old.max_luminance != info.max_luminance || old.min_luminance != info.min_luminance ||
+                                 old.hdr_support != info.hdr_support || old.display_peak != info.display_peak ||
+                                 old.hdr_blocker != info.hdr_blocker;
       (*found)->info = info;
       if (color_changed) hdr_output_changed(&impl_->observer, found->get());
       for (auto* resource : (*found)->resources) send_output(found->get(), resource, false);

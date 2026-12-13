@@ -2273,6 +2273,17 @@ void RuntimeBackend::update_hdr(DrmOutput& output) {
   const auto& configured = config_->output_for(output.output.connector);
   const auto& display = output.display_color;
   DrmOutput::HdrState wanted;
+  const bool ten_bit_capable = !device.vulkan->render_modifiers(DRM_FORMAT_XRGB2101010).empty();
+  output.output.hdr_support = OutputInfo::kHdrKnown | (display.pq ? OutputInfo::kHdrDisplayPq : 0U) |
+      (output.hdr_metadata_property != 0 ? OutputInfo::kHdrDriverMetadata : 0U) |
+      (ten_bit_capable ? OutputInfo::kHdrTenBit : 0U) | (display.bt2020 ? OutputInfo::kHdrWideGamut : 0U);
+  output.output.display_peak =
+      display.maximum_luminance > 0.0 ? static_cast<std::uint32_t>(std::lround(display.maximum_luminance)) : 0;
+  const char* blocker = output.hdr_failed ? "the display or driver refused the HDR mode" :
+      !display.pq ? "the display does not report PQ (SMPTE ST 2084) support" :
+      output.hdr_metadata_property == 0 ? "the driver has no HDR_OUTPUT_METADATA property" :
+      !ten_bit_capable ? "the GPU cannot scan out 10-bit frames" : nullptr;
+  output.output.hdr_blocker = blocker != nullptr ? blocker : "";
   if (configured.hdr && !output.hdr_failed) {
     const char* missing = !display.pq ? "the display does not report PQ (SMPTE ST 2084) support" :
         output.hdr_metadata_property == 0 ? "the driver has no HDR_OUTPUT_METADATA property" :

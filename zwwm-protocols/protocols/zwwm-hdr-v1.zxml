@@ -11,7 +11,7 @@ SPDX-License-Identifier: BSD-3-Clause
 /// surface are encoded. A surface without an encoding is sRGB with an 80
 /// cd/m² white. zwwm converts every surface to its output, so SDR and HDR
 /// windows share one screen and SDR white stays at the output's sdr_white.
-interface zwwm_hdr_manager_v1 version 1 {
+interface zwwm_hdr_manager_v1 version 2 {
   enum error {
     surface_exists = 0,   ///< the surface already has a zwwm_hdr_surface_v1
     invalid_surface = 1,  ///< surface is not a live client-owned wl_surface
@@ -74,7 +74,16 @@ interface zwwm_hdr_manager_v1 version 1 {
 }
 
 /// color state of one output
-interface zwwm_hdr_output_v1 version 1 {
+interface zwwm_hdr_output_v1 version 2 {
+  /// what the output can do for HDR
+  [[bitfield]] enum support {
+    known = 1,            ///< the rest of the bits were read from the hardware
+    display_pq = 2,       ///< the display's EDID lists PQ (SMPTE ST 2084)
+    driver_metadata = 4,  ///< the connector has an HDR_OUTPUT_METADATA property
+    ten_bit = 8,          ///< the GPU can scan out 10-bit frames
+    wide_gamut = 16,      ///< the display's EDID lists BT.2020 RGB
+  }
+
   request ~destroy();
 
   /// whether the output is driven in HDR
@@ -90,6 +99,13 @@ interface zwwm_hdr_output_v1 version 1 {
   /// multiplied by 10000.
   event luminance(uint sdr_white, uint peak, uint minimum);
 
+  /// whether HDR can be used here
+  ///
+  /// Sent before done. peak is the brightest level the display's EDID
+  /// lists in cd/m², or 0 when it lists none. reason is empty when HDR can
+  /// be turned on, and otherwise says why zwwm keeps it off.
+  [[since(2)]] event support(uint<support> flags, uint peak, string reason);
+
   /// end of a state update
   event done();
 }
@@ -99,7 +115,7 @@ interface zwwm_hdr_output_v1 version 1 {
 /// Encoding and luminance are double-buffered and take effect on the next
 /// wl_surface.commit. Destroying this object returns the surface to sRGB on
 /// the next commit. When the wl_surface is destroyed this object is inert.
-interface zwwm_hdr_surface_v1 version 1 {
+interface zwwm_hdr_surface_v1 version 2 {
   enum error {
     inert = 0,              ///< the wl_surface no longer exists
     invalid_transfer = 1,   ///< unknown transfer or exponent out of range

@@ -42,6 +42,15 @@ struct OutputInfo {
   std::uint32_t sdr_white = 203;
   std::uint32_t max_luminance = 0;
   std::uint32_t min_luminance = 0;
+  std::uint32_t hdr_support = 0;
+  std::uint32_t display_peak = 0;
+  std::string hdr_blocker = {};
+
+  static constexpr std::uint32_t kHdrKnown = 1;
+  static constexpr std::uint32_t kHdrDisplayPq = 2;
+  static constexpr std::uint32_t kHdrDriverMetadata = 4;
+  static constexpr std::uint32_t kHdrTenBit = 8;
+  static constexpr std::uint32_t kHdrWideGamut = 16;
 };
 
 }  // namespace zwwm
