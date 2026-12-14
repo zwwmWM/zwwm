@@ -45,6 +45,8 @@ struct OutputInfo {
   std::uint32_t hdr_support = 0;
   std::uint32_t display_peak = 0;
   std::string hdr_blocker = {};
+  bool tearing_allowed = false;
+  bool async_flips = false;
 
   static constexpr std::uint32_t kHdrKnown = 1;
   static constexpr std::uint32_t kHdrDisplayPq = 2;

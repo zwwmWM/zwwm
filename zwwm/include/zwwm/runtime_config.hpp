@@ -136,6 +136,7 @@ struct OutputConfig {
   bool hdr = false;
   std::uint32_t sdr_white = 203;
   std::uint32_t max_luminance = 0;
+  bool allow_tearing = false;
   bool enabled = true;
   std::optional<std::array<std::int32_t, 2>> position;
   bool touch = false;

@@ -23,6 +23,12 @@ struct Keybinding;
 
 class RuntimeConfig;
 
+// Values match zwwm_tearing_control_v1's mode and reason enums.
+enum class TearingMode : std::uint8_t { vsync = 0, async = 1, adaptive = 2 };
+enum class TearingReason : std::uint8_t {
+  none = 0, disabled = 1, unsupported = 2, not_fullscreen = 3, composited = 4, on_time = 5, refused = 6
+};
+
 // Valid for the duration of the commit observer call.
 struct ShmBufferView {
   std::uint64_t surface_id = 0;
@@ -119,6 +125,7 @@ struct ShmBufferView {
   std::string window_shader;
   std::string border_shader;
   std::optional<renderer::ImageDescription> image_description = std::nullopt;
+  TearingMode tearing = TearingMode::vsync;
 };
 
 struct ToplevelInfo {
@@ -264,6 +271,8 @@ class CompositorServer {
   // Called by a backend after its target buffer has been committed.
   // next_frame_us: predicted steady-clock time of the next vblank, 0 when unknown.
   void notify_frame_presented(OutputId output = {}, std::uint64_t next_frame_us = 0);
+  // Reports how a surface asking to tear was just presented: torn, or vsync for the reason given.
+  void notify_tearing(std::uint64_t surface_id, bool torn, TearingReason reason);
   // Backend input is in the target surface's logical coordinates.
   void pointer_motion(std::uint32_t time, std::uint64_t surface_id, std::int32_t x, std::int32_t y);
   // Backend input in compositor-global logical coordinates.
