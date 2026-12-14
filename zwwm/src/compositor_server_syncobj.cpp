@@ -230,8 +230,15 @@ struct ManagerHandler {
     UniqueFd owned(fd);
     auto* device = resource.data<std::shared_ptr<SyncDevice>>();
     drm_syncobj_handle request{.handle = 0, .flags = 0, .fd = owned.get(), .pad = 0, .point = 0};
-    if (device == nullptr || *device == nullptr ||
-        sync_ioctl((*device)->fd.get(), DRM_IOCTL_SYNCOBJ_FD_TO_HANDLE, &request) != 0) {
+    if (device == nullptr || *device == nullptr) {
+      std::fprintf(stderr, "zwwm: syncobj timeline import failed: no sync device\n");
+      resource.post_error(protocol::WP_LINUX_DRM_SYNCOBJ_MANAGER_V1_ERROR_INVALID_TIMELINE,
+                          "the timeline could not be imported");
+      return;
+    }
+    if (sync_ioctl((*device)->fd.get(), DRM_IOCTL_SYNCOBJ_FD_TO_HANDLE, &request) != 0) {
+      const int error = errno;
+      std::fprintf(stderr, "zwwm: syncobj timeline import failed: %s\n", std::strerror(error));
       resource.post_error(protocol::WP_LINUX_DRM_SYNCOBJ_MANAGER_V1_ERROR_INVALID_TIMELINE,
                           "the timeline could not be imported");
       return;
@@ -260,6 +267,23 @@ std::string render_node(dev_t device) {
   return found;
 }
 
+int syncobj_roundtrip(const SyncDevice& device) {
+  const auto handle = create_binary(device);
+  if (handle == 0) return errno;
+  int error = 0;
+  drm_syncobj_handle exported{.handle = handle, .flags = 0, .fd = -1, .pad = 0, .point = 0};
+  if (sync_ioctl(device.fd.get(), DRM_IOCTL_SYNCOBJ_HANDLE_TO_FD, &exported) != 0) {
+    error = errno;
+  } else {
+    UniqueFd fd(exported.fd);
+    drm_syncobj_handle imported{.handle = 0, .flags = 0, .fd = fd.get(), .pad = 0, .point = 0};
+    if (sync_ioctl(device.fd.get(), DRM_IOCTL_SYNCOBJ_FD_TO_HANDLE, &imported) != 0) error = errno;
+    else destroy_handle(device, imported.handle);
+  }
+  destroy_handle(device, handle);
+  return error;
+}
+
 }  // namespace
 
 SyncTimeline::~SyncTimeline() {
@@ -277,12 +301,17 @@ std::shared_ptr<SyncDevice> open_sync_device(dev_t device) {
     std::fprintf(stderr, "zwwm: %s has no timeline syncobjs; explicit sync is off\n", path.c_str());
     return nullptr;
   }
+  if (const int error = syncobj_roundtrip(*result); error != 0) {
+    std::fprintf(stderr, "zwwm: %s cannot import syncobjs (%s); explicit sync is off\n", path.c_str(),
+                 std::strerror(error));
+    return nullptr;
+  }
   return result;
 }
 
 void bind_syncobj_manager(zwayland::server::Client* client, void* data, std::uint32_t version, std::uint32_t id) {
   auto* resource = client->create_resource(&protocol::wp_linux_drm_syncobj_manager_v1_interface, id, version);
-  resource->set_data(data);
+  resource->set_data(static_cast<std::shared_ptr<SyncDevice>*>(data));
   resource->set_handler(protocol::wp_linux_drm_syncobj_manager_v1_handler(ManagerHandler{}));
 }
 
