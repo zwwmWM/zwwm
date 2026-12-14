@@ -743,6 +743,7 @@ captures keep them: screencopy offers `XBGR2101010` beside `XRGB8888`, and
 | `hdr` | `false` | `true` or `false` |
 | `sdr-white` | `203` | `80..1000` nits |
 | `max-luminance` | `0` | `0` or `100..10000` nits; `0` reads the display's EDID |
+| `allow-tearing` | `false` | `true` or `false` |
 | `enabled` | `true` | `true` or `false`; only in `outputs` entries |
 | `position` | Automatic | `"X,Y"` in logical pixels, `-100000..100000`; only in `outputs` entries |
 | `touch` | `false` | `true` or `false` |
@@ -806,6 +807,35 @@ ACEScc and ACEScct) and lets an app pick the ACES 1.3 or ACES 2.0 view, like
 the ACES views in Blender. ACES 2.0 renders for `max-luminance` on HDR outputs
 and for 100 nits in SDR; ACES 1.3 is always an SDR view. Screenshots and screencopy of an HDR output are converted to
 SDR and clip highlights above `sdr-white`.
+
+A fullscreen game is scanned out without composition when its pixels already
+match the output: HDR10 content whose reference white equals `sdr-white`.
+On drivers with per-plane color pipelines (amdgpu on recent kernels), SDR
+games and HDR games with another reference white are converted to the
+output's PQ encoding by the display hardware and also skip composition. While
+the hardware converts a game, a visible cursor switches the output back to
+composition, since the conversion would also apply to the cursor.
+
+### Tearing
+
+`allow-tearing = true` lets fullscreen games on that output turn vsync off.
+A game asks for it through `wp_tearing_control_v1`, which Mesa sends for
+Vulkan's immediate present mode and a GL swap interval of 0, and which
+Xwayland sends for X11 games with vsync off. Clients that speak
+`zwwm-tearing-control-v1` can also pick an adaptive mode, which waits for
+vsync while the game keeps up and tears only the frames that miss it, and
+are told whether and why their frames tear.
+
+Frames tear only while the game is scanned out directly: it must be
+fullscreen and opaque, with no popup, overlay or rotation on the output and
+no screen capture running. The graphics driver must support async atomic
+page flips; zwwm presents with vsync otherwise.
+
+```zw
+outputs = {
+  "DP-1" = { allow-tearing = true }
+}
+```
 
 ## Mobile
 

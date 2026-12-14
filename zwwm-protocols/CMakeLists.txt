@@ -115,9 +115,11 @@ zwwm_add_project_protocol(virtual-keyboard-unstable-v1 protocols/virtual-keyboar
 zwwm_add_project_protocol(zwwm-edge-swipe-v1 protocols/zwwm-edge-swipe-v1.zxml)
 zwwm_add_project_protocol(zwwm-capture-access-v1 protocols/zwwm-capture-access-v1.zxml)
 zwwm_add_project_protocol(zwwm-hdr-v1 protocols/zwwm-hdr-v1.zxml)
+zwwm_add_project_protocol(zwwm-tearing-control-v1 protocols/zwwm-tearing-control-v1.zxml)
 zwwm_install_protocol_xml(zwwm-capture-access-v1)
 zwwm_install_protocol_xml(zwwm-edge-swipe-v1)
 zwwm_install_protocol_xml(zwwm-hdr-v1)
+zwwm_install_protocol_xml(zwwm-tearing-control-v1)
 
 add_custom_target(zwwm_protocol_headers DEPENDS ${ZWWW_PROTOCOL_HEADERS})
 add_library(zwwm_protocol_metadata INTERFACE)

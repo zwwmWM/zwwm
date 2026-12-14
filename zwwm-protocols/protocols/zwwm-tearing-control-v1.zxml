@@ -1,0 +1,82 @@
+/// fullscreen tearing with feedback
+protocol zwwm_tearing_control_v1;
+
+copyright R"(
+Copyright 2026 binarylinuxx. SPDX-License-Identifier: BSD-3-Clause
+)";
+
+/// tearing control for fullscreen surfaces
+///
+/// A fuller wp_tearing_control_v1. A client still asks for vsync or async
+/// presentation, and also learns whether its output can tear at all and how
+/// its frames are actually presented. The adaptive mode presents with vsync
+/// while the client keeps up and tears only frames that missed their vblank.
+///
+/// Tearing needs a fullscreen surface that the compositor can scan out
+/// directly; everything else is presented with vsync.
+interface zwwm_tearing_control_manager_v1 version 1 {
+  enum error {
+    tearing_control_exists = 0,  ///< the surface already has a zwwm_tearing_control_v1
+    invalid_surface = 1,         ///< the wl_surface does not belong to this compositor
+  }
+
+  request ~destroy();
+
+  /// extend a surface with tearing control
+  ///
+  /// A surface has at most one zwwm_tearing_control_v1. The new object
+  /// immediately receives a capabilities event.
+  request get_tearing_control(new<zwwm_tearing_control_v1> id, object<wl_surface> surface);
+}
+
+interface zwwm_tearing_control_v1 version 1 {
+  enum error {
+    invalid_mode = 0,  ///< set_mode got a value outside the mode enum
+  }
+
+  enum mode {
+    vsync = 0,     ///< every frame waits for a vblank
+    async = 1,     ///< every frame is shown as soon as possible and may tear
+    adaptive = 2,  ///< vsync, but a frame that missed its vblank is shown at once
+  }
+
+  [[bitfield]] enum capability {
+    async = 1,
+    adaptive = 2,
+  }
+
+  enum reason {
+    none = 0,            ///< nothing prevents the mode
+    disabled = 1,        ///< tearing is not allowed on this output by the user
+    unsupported = 2,     ///< the graphics driver cannot do async page flips
+    not_fullscreen = 3,  ///< the surface is not a fullscreen toplevel
+    composited = 4,      ///< the output is composed: a popup, overlay, cursor, capture or transform is on it
+    on_time = 5,         ///< adaptive: the frame made its vblank, so it waited for it
+    refused = 6,         ///< this flip could not tear: it left composition, changed color state or format
+  }
+
+  /// destroy the object
+  ///
+  /// The surface goes back to vsync on its next commit.
+  request ~destroy();
+
+  /// set the presentation mode
+  ///
+  /// Double-buffered: applies on the next wl_surface.commit. The default is
+  /// vsync.
+  request set_mode(uint<mode> mode);
+
+  /// modes the surface's output can present with
+  ///
+  /// Sent when the object is created, when the surface moves to another
+  /// output and when that output's tearing support changes. modes is 0 when
+  /// only vsync is possible, and reason then says why.
+  event capabilities(uint<capability> modes, uint<reason> reason);
+
+  /// how the surface's frames are presented
+  ///
+  /// Sent while the mode is async or adaptive, whenever the actual mode or
+  /// reason changes. mode is vsync or async; reason says why a requested
+  /// tearing mode presented with vsync, and is none while it tears.
+  event presentation(uint<mode> mode, uint<reason> reason);
+}

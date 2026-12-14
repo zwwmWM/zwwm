@@ -79,6 +79,7 @@ class RuntimeBackend {
   void discover_drm_devices();
   void probe_outputs();
   bool try_direct_scanout(DrmOutput& card);
+  void report_tearing(DrmOutput& card);
   void store_capture_surface(const ShmBufferView& buffer);
   void release_direct_frame(DrmOutput& card, std::uint32_t framebuffer, std::uint64_t buffer_id);
   void add_drm_device(const char* path);
@@ -94,7 +95,7 @@ class RuntimeBackend {
   void create_cursor_plane(DrmOutput& output, const std::vector<std::uint32_t>& reserved_planes);
   void update_cursor(DrmOutput& output);
   std::uint32_t add_framebuffer(DrmDevice& device, gbm_bo* bo);
-  bool commit_atomic_output(DrmOutput& output, std::uint32_t framebuffer, bool modeset);
+  bool commit_atomic_output(DrmOutput& output, std::uint32_t framebuffer, bool modeset, bool async = false);
   bool disable_atomic_output(DrmOutput& output);
   void close_drm_output(DrmOutput& output);
   void close_drm_device(DrmDevice& device);

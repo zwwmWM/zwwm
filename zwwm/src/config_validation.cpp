@@ -104,6 +104,8 @@ void validate_assignment(const Assignment& assignment, ValidationContext& contex
         context.error(value->location,
                       std::string(prefix) + "max-luminance must be 0 or an integer from 100 to 10000");
     }
+    if (const Value* value = find_field(object, "allow-tearing"); value != nullptr && !is_bool(*value))
+      context.error(value->location, std::string(prefix) + "allow-tearing must be true or false");
     if (const Value* value = find_field(object, "enabled"); value != nullptr) {
       if (!is_bool(*value)) context.error(value->location, std::string(prefix) + "enabled must be true or false");
       else if (prefix == "output.")
@@ -119,9 +121,9 @@ void validate_assignment(const Assignment& assignment, ValidationContext& contex
         context.error(value->location,
                       std::string(prefix) + "position must be \"X,Y\" with X and Y from -100000 to 100000");
     }
-    constexpr std::array<std::string_view, 10> fields = {
+    constexpr std::array<std::string_view, 11> fields = {
         "mode", "scale-per-mille", "bit-depth", "transform", "hdr", "sdr-white", "max-luminance",
-        "enabled", "position", "touch"};
+        "allow-tearing", "enabled", "position", "touch"};
     warn_unknown_fields(object, fields, context, location,
                         prefix.substr(0, prefix.size() - 1));
   };

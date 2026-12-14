@@ -24,6 +24,8 @@
 #include <cursor-shape-zwayland-server.hpp>
 #include <pointer-constraints-zwayland-server.hpp>
 #include <relative-pointer-zwayland-server.hpp>
+#include <tearing-control-zwayland-server.hpp>
+#include <zwwm-tearing-control-v1-zwayland-server.hpp>
 #include <viewporter-zwayland-server.hpp>
 #include <zwwm-hdr-v1-zwayland-server.hpp>
 #include <fractional-scale-zwayland-server.hpp>
@@ -158,6 +160,16 @@ ProtocolGlobals& ProtocolGlobals::operator=(zwayland::server::Display* next) {
         [data = observer](zwayland::server::Client& client, std::uint32_t bound_version, std::uint32_t id) {
           bind_output_power_manager(&client, data, bound_version, id);
         });
+    tearing_control_manager = next->add_global(
+        &protocol::wp_tearing_control_manager_v1_interface, 1,
+        [](zwayland::server::Client& client, std::uint32_t bound_version, std::uint32_t id) {
+          bind_tearing_control_manager(&client, nullptr, bound_version, id);
+        });
+    zwwm_tearing_control_manager = next->add_global(
+        &protocol::zwwm_tearing_control_manager_v1_interface, 1,
+        [data = observer](zwayland::server::Client& client, std::uint32_t bound_version, std::uint32_t id) {
+          bind_zwwm_tearing_control_manager(&client, data, bound_version, id);
+        });
     idle_notifier = next->add_global(
         &protocol::ext_idle_notifier_v1_interface, 2,
         [data = observer->seat](zwayland::server::Client& client, std::uint32_t bound_version, std::uint32_t id) {
@@ -168,6 +180,8 @@ ProtocolGlobals& ProtocolGlobals::operator=(zwayland::server::Display* next) {
 ProtocolGlobals::~ProtocolGlobals() {
     if (display == nullptr) return;
     if (idle_notifier != 0) display->destroy_global(idle_notifier);
+    if (tearing_control_manager != 0) display->destroy_global(tearing_control_manager);
+    if (zwwm_tearing_control_manager != 0) display->destroy_global(zwwm_tearing_control_manager);
     for (const auto global : {idle_inhibit_manager, text_input_manager, input_method_manager, virtual_keyboard_v1_manager,
                               edge_swipe_manager, output_power_manager})
       if (global != 0) display->destroy_global(global);
@@ -1385,6 +1399,7 @@ void describe_buffer(ShmBufferView& view, const SurfaceState* s) {
       view.buffer_id = b->id;
       view.dmabuf = b->dmabuf ? &*b->dmabuf : nullptr;
       view.image_description = s->current_image_description;
+      view.tearing = s->current_tearing;
      const auto& viewport = s->current_viewport;
      const double scale = s->current_buffer_scale;
      const double source_x = viewport.has_source ? (viewport.x) * scale : 0.0;
@@ -1497,6 +1512,7 @@ void notify_surface(SurfaceState* s) {
     send_membership(output, true);
     s->entered_output = output;
     send_preferred_hdr(s);
+    send_tearing_capabilities(s);
   }
   ShmBufferView view{.surface_id = s->id, .root_surface_id = scene_root->id, .output = output,
       .toplevel = (s->xdg_surface != nullptr && s->xdg_surface->toplevel != nullptr)
@@ -2146,6 +2162,7 @@ void surface_commit(zwayland::server::Client*, zwayland::server::Resource* r) {
     s->current_image_description = s->pending_image_description;
     s->image_description_changed = false;
   }
+  s->current_tearing = s->pending_tearing;
   if (s->buffer_scale_changed) { s->current_buffer_scale = s->pending_buffer_scale; s->buffer_scale_changed = false; }
   if (s->input_region_changed) {
     s->current_input_region = s->pending_input_region;
@@ -3806,8 +3823,10 @@ void CompositorServer::set_outputs(std::vector<OutputInfo> outputs) {
                                  old.hdr_support != info.hdr_support || old.display_peak != info.display_peak ||
                                  old.hdr_blocker != info.hdr_blocker;
       (*found)->info = info;
+      const bool tearing_changed = old.tearing_allowed != info.tearing_allowed || old.async_flips != info.async_flips;
       if (color_changed) hdr_output_changed(&impl_->observer, found->get());
       for (auto* resource : (*found)->resources) send_output(found->get(), resource, false);
+      if (tearing_changed) tearing_output_changed(&impl_->observer);
       continue;
     }
     auto output = std::make_unique<OutputState>();
@@ -4731,6 +4750,13 @@ bool frame_hidden(Observer* observer, SurfaceState* scene_root, OutputId assigne
   return uncovered.rects.empty();
 }
 }  // namespace detail
+void CompositorServer::notify_tearing(std::uint64_t surface_id, bool torn, TearingReason reason) {
+  for (auto* surface : impl_->surfaces)
+    if (*surface->alive && surface->id == surface_id) {
+      send_tearing_presentation(surface, torn, reason);
+      return;
+    }
+}
 void CompositorServer::notify_frame_presented(OutputId output, std::uint64_t next_frame_us) {
   const auto now = next_frame_us != 0 ? next_frame_us : monotonic_us();
   if (impl_->observer.overview_animating) refresh_overview(&impl_->observer, now);

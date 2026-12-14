@@ -428,6 +428,11 @@ void parse_output_config(const lang::Value::Object& object, OutputConfig& output
       error(diagnostics, location, field_prefix + "max-luminance must be 0 or an integer from 100 to 10000");
     else output.max_luminance = static_cast<std::uint32_t>(*nits);
   }
+  if (const auto* value = lang::find_field(object, "allow-tearing"); value != nullptr) {
+    const auto* allowed = lang::as_boolean(*value);
+    if (allowed == nullptr) error(diagnostics, location, field_prefix + "allow-tearing must be true or false");
+    else output.allow_tearing = *allowed;
+  }
   if (const auto* value = lang::find_field(object, "enabled"); value != nullptr) {
     const auto* enabled = lang::as_boolean(*value);
     if (enabled == nullptr) error(diagnostics, location, field_prefix + "enabled must be true or false");

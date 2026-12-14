@@ -170,6 +170,23 @@ std::uint64_t kms_enum_value(int fd, std::uint32_t property_id, const char* name
   return result;
 }
 
+std::vector<std::pair<std::string, std::uint64_t>> kms_enums(int fd, std::uint32_t property_id) {
+  std::vector<std::pair<std::string, std::uint64_t>> result;
+  auto* property = drmModeGetProperty(fd, property_id);
+  if (property == nullptr) return result;
+  if ((property->flags & DRM_MODE_PROP_ENUM) != 0)
+    for (int index = 0; index < property->count_enums; ++index)
+      result.emplace_back(property->enums[index].name, property->enums[index].value);
+  drmModeFreeProperty(property);
+  return result;
+}
+
+// KMS color values are S31.32 sign-magnitude fixed point.
+std::uint64_t s31_32(double value) {
+  const auto magnitude = static_cast<std::uint64_t>(std::min(std::abs(value), 1.0e6) * 4294967296.0 + 0.5);
+  return value < 0.0 ? magnitude | (1ULL << 63U) : magnitude;
+}
+
 backend_hdr::DisplayColor read_display_color(int fd, std::uint32_t connector) {
   const auto edid = kms_property(fd, connector, DRM_MODE_OBJECT_CONNECTOR, "EDID");
   if (edid.id == 0 || edid.value == 0) return {};
@@ -333,6 +350,7 @@ struct RuntimeBackend::DrmOutput {
     std::string window_shader;
     std::string border_shader;
     std::optional<renderer::ImageDescription> image_description;
+    TearingMode tearing = TearingMode::vsync;
     std::vector<std::uint32_t> pixels;
     std::optional<renderer::DmabufAttributes> dmabuf;
     std::uint64_t buffer_id = 0;
@@ -432,8 +450,171 @@ struct RuntimeBackend::DrmOutput {
   struct DirectFrame { std::uint32_t framebuffer = 0; std::uint64_t buffer_id = 0; };
   std::optional<DirectFrame> direct_front, direct_pending;
   std::uint64_t direct_failed_buffer = 0;
+  // The kernel's per-plane color pipelines, used to show SDR or mismatched HDR buffers on an HDR output.
+  struct Colorop {
+    enum class Kind : std::uint8_t { other, curve, matrix, multiplier };
+    Kind kind = Kind::other;
+    std::uint32_t id = 0, bypass = 0, curve = 0, data = 0, multiplier = 0;
+    std::vector<std::pair<std::string, std::uint64_t>> curves;
+  };
+  struct ColorPipeline {
+    std::uint64_t value = 0;
+    std::vector<Colorop> ops;
+  };
+  struct ColorPlan {
+    std::uint64_t serial = 0, pipeline = 0;
+    std::optional<renderer::ImageDescription> source;
+    double sdr_white = 0.0;
+    std::uint32_t blob = 0;
+    std::vector<std::array<std::uint64_t, 3>> properties;
+  };
+  std::uint32_t color_pipeline_property = 0;
+  std::vector<ColorPipeline> color_pipelines;
+  ColorPlan color_plan;
+  std::uint64_t color_serial = 0;
+  // The pipeline the next commit sends and the plan serial on screen; 0 is bypass.
+  std::uint64_t plane_pipeline = 0, committed_color = 0;
+  // How this frame's direct scanout candidate was presented, for tearing feedback.
+  struct TearingResult {
+    std::uint64_t surface = 0;
+    bool torn = false;
+    TearingReason reason = TearingReason::composited;
+  } tearing_result;
 
   explicit DrmOutput(AnimationConfig config) : animations(config) {}
+
+  void read_color_pipelines(int fd) {
+    color_pipeline_property = 0;
+    color_pipelines.clear();
+    const auto property = kms_property(fd, plane_id, DRM_MODE_OBJECT_PLANE, "COLOR_PIPELINE");
+    if (property.id == 0) return;
+    color_pipeline_property = property.id;
+    for (const auto& entry : kms_enums(fd, property.id)) {
+      if (entry.second == 0) continue;
+      ColorPipeline pipeline{entry.second, {}};
+      for (std::uint64_t id = entry.second; id != 0 && pipeline.ops.size() < 32;) {
+        auto* properties = drmModeObjectGetProperties(fd, static_cast<std::uint32_t>(id), DRM_MODE_OBJECT_COLOROP);
+        if (properties == nullptr) break;
+        Colorop op;
+        op.id = static_cast<std::uint32_t>(id);
+        id = 0;
+        for (std::uint32_t index = 0; index < properties->count_props; ++index) {
+          auto* item = drmModeGetProperty(fd, properties->props[index]);
+          if (item == nullptr) continue;
+          const std::string_view name = item->name;
+          const auto value = properties->prop_values[index];
+          if (name == "TYPE") {
+            for (int choice = 0; choice < item->count_enums; ++choice) {
+              if (item->enums[choice].value != value) continue;
+              const std::string_view type = item->enums[choice].name;
+              op.kind = type == "1D Curve" ? Colorop::Kind::curve : type == "3x4 Matrix" ? Colorop::Kind::matrix :
+                        type == "Multiplier" ? Colorop::Kind::multiplier : Colorop::Kind::other;
+            }
+          } else if (name == "BYPASS") {
+            op.bypass = item->prop_id;
+          } else if (name == "NEXT") {
+            id = value;
+          } else if (name == "CURVE_1D_TYPE") {
+            op.curve = item->prop_id;
+            for (int choice = 0; choice < item->count_enums; ++choice)
+              op.curves.emplace_back(item->enums[choice].name, item->enums[choice].value);
+          } else if (name == "DATA") {
+            op.data = item->prop_id;
+          } else if (name == "MULTIPLIER") {
+            op.multiplier = item->prop_id;
+          }
+          drmModeFreeProperty(item);
+        }
+        drmModeFreeObjectProperties(properties);
+        pipeline.ops.push_back(std::move(op));
+      }
+      color_pipelines.push_back(std::move(pipeline));
+    }
+  }
+
+  // Sets plane_pipeline so the plane shows the buffer exactly as composition would; false when it cannot.
+  bool plan_color(int fd, const std::optional<renderer::ImageDescription>& description) {
+    plane_pipeline = 0;
+    if (!hdr.active) return !description || !renderer::working_space_transform(*description, false);
+    const auto source = description.value_or(renderer::ImageDescription{});
+    if (source.view != renderer::View::none) return false;
+    const double reference = std::max(source.reference_luminance, 1e-3);
+    if (source.transfer == renderer::TransferFunction::pq && source.primaries == renderer::kBt2020Primaries &&
+        std::abs(reference - hdr.sdr_white) <= 0.5) return true;
+    if (color_pipelines.empty()) return false;
+    if (color_plan.serial != 0 && color_plan.source == description && color_plan.sdr_white == hdr.sdr_white) {
+      plane_pipeline = color_plan.pipeline;
+      return plane_pipeline != 0;
+    }
+    if (color_plan.blob != 0) drmModeDestroyPropertyBlob(fd, color_plan.blob);
+    color_plan = {++color_serial, 0, description, hdr.sdr_white, 0, {}};
+    // Decoded values are in units of 80 nits, the scale of the kernel's PQ 125 curves.
+    const char* decode = nullptr;
+    double scale = hdr.sdr_white / reference;
+    if (source.transfer == renderer::TransferFunction::pq) {
+      decode = "PQ 125 EOTF";
+    } else {
+      scale = source.maximum_luminance / reference * hdr.sdr_white / 80.0;
+      if (source.transfer == renderer::TransferFunction::srgb) decode = "sRGB EOTF";
+      else if (source.transfer == renderer::TransferFunction::power && std::abs(source.exponent - 2.2) < 1e-3)
+        decode = "Gamma 2.2";
+    }
+    if (decode == nullptr) return false;
+    const bool uniform = source.primaries == renderer::kBt2020Primaries;
+    const auto conversion = renderer::conversion_matrix(source.primaries, renderer::kBt2020Primaries);
+    drm_color_ctm_3x4 ctm{};
+    for (std::size_t row = 0; row < 3; ++row)
+      for (std::size_t column = 0; column < 3; ++column)
+        ctm.matrix[row * 4 + column] =
+            s31_32(uniform ? (row == column ? scale : 0.0) : conversion[row * 3 + column] * scale);
+    const auto curve_value = [](const Colorop& op, std::string_view name) -> std::optional<std::uint64_t> {
+      for (const auto& [curve, value] : op.curves) if (curve == name) return value;
+      return std::nullopt;
+    };
+    for (const auto& pipeline : color_pipelines) {
+      std::vector<std::array<std::uint64_t, 3>> properties;
+      std::optional<std::size_t> matrix_slot;
+      int step = 0;
+      for (const auto& op : pipeline.ops) {
+        std::optional<std::array<std::uint64_t, 2>> setting;
+        if (step == 0 && op.kind == Colorop::Kind::curve) {
+          if (const auto value = curve_value(op, decode))
+            setting = std::array<std::uint64_t, 2>{op.curve, *value};
+        } else if (step == 1 && op.kind == Colorop::Kind::multiplier && uniform && op.multiplier != 0) {
+          setting = std::array<std::uint64_t, 2>{op.multiplier, s31_32(scale)};
+        } else if (step == 1 && op.kind == Colorop::Kind::matrix && op.data != 0) {
+          matrix_slot = properties.size();
+          setting = std::array<std::uint64_t, 2>{op.data, 0};
+        } else if (step == 2 && op.kind == Colorop::Kind::curve) {
+          if (const auto value = curve_value(op, "PQ 125 Inverse EOTF"))
+            setting = std::array<std::uint64_t, 2>{op.curve, *value};
+        }
+        if (setting) {
+          properties.push_back({op.id, (*setting)[0], (*setting)[1]});
+          if (op.bypass != 0) properties.push_back({op.id, op.bypass, 0});
+          ++step;
+        } else if (op.bypass != 0) {
+          properties.push_back({op.id, op.bypass, 1});
+        } else {
+          step = -1;
+          break;
+        }
+      }
+      if (step != 3) continue;
+      if (matrix_slot) {
+        if (drmModeCreatePropertyBlob(fd, &ctm, sizeof(ctm), &color_plan.blob) != 0) {
+          color_plan.blob = 0;
+          return false;
+        }
+        properties[*matrix_slot][2] = color_plan.blob;
+      }
+      color_plan.pipeline = pipeline.value;
+      color_plan.properties = std::move(properties);
+      plane_pipeline = pipeline.value;
+      return true;
+    }
+    return false;
+  }
 
   void set_cursor_image(const XcursorImage& image, renderer::TextureRef texture) {
     cursor_texture = std::move(texture);
@@ -540,6 +721,7 @@ struct RuntimeBackend::DrmDevice {
   std::shared_ptr<vlk::Device> vulkan;
   std::uint32_t scanout_format = DRM_FORMAT_XRGB8888;
   std::uint32_t scanout_bit_depth = 8;
+  bool async_flips = false, color_pipelines = false;
   std::unique_ptr<renderer::VulkanRenderer> renderer;
   renderer::TextureRef error_popup_texture;
   std::uint64_t error_popup_generation = 0;
@@ -846,7 +1028,10 @@ void RuntimeBackend::update_cursor(DrmOutput& card) {
   }
   if (card.flip_pending) { card.cursor_dirty = true; return; }
   card.cursor_dirty = false;
-  if (card.stage_cursor(output_config, cursor_x_, cursor_y_, cursor_visible_) == card.cursor.committed) return;
+  const auto staged = card.stage_cursor(output_config, cursor_x_, cursor_y_, cursor_visible_);
+  // The plane's color pipeline would also convert the cursor, so it is shown composed instead.
+  if (staged.visible && card.committed_color != 0) { repaint(card); return; }
+  if (staged == card.cursor.committed) return;
   const std::uint32_t framebuffer = card.direct_front ? card.direct_front->framebuffer :
       card.front_buffer >= 0 ? card.scanout[static_cast<std::size_t>(card.front_buffer)].framebuffer : 0;
   if (framebuffer == 0 || card.needs_modeset) { repaint(card); return; }
@@ -1063,8 +1248,11 @@ void RuntimeBackend::publish_dmabuf_importer() {
 }
 void RuntimeBackend::publish_outputs() {
   std::vector<OutputInfo> outputs;
-  for (const auto& device : devices_) for (const auto& output : device->outputs)
+  for (const auto& device : devices_) for (auto& output : device->outputs) {
+    output->output.tearing_allowed = config_->output_for(output->output.connector).allow_tearing;
+    output->output.async_flips = device->async_flips;
     if (output->output.enabled) outputs.push_back(output->output);
+  }
   std::stable_sort(outputs.begin(), outputs.end(), [](const OutputInfo& left, const OutputInfo& right) {
     return left.connector < right.connector;
   });
@@ -1336,6 +1524,7 @@ void RuntimeBackend::present(const ShmBufferView& buffer) {
     updated.window_shader = buffer.window_shader;
     updated.border_shader = buffer.border_shader;
     updated.image_description = buffer.image_description;
+    updated.tearing = buffer.tearing;
     updated.opaque = buffer.opaque;
     updated.content_ready = buffer.content_ready;
     updated.removed = false; updated.tag_outgoing = false;
@@ -1802,6 +1991,7 @@ void RuntimeBackend::repaint(DrmOutput& card) {
   const auto& output_config = config_->output_for(card.output.connector);
   if (card.flip_pending) { card.needs_repaint = true; return; }
   if (card.crtc_id == 0 || card.connector_id == 0 || card.scanout.empty() || device.renderer == nullptr) return;
+  card.tearing_result = {};
   renderer::FramePlan frame;
   frame.draw_background = true;
   frame.damage.push_back({{0, 0}, {static_cast<std::uint32_t>(card.mode.hdisplay), static_cast<std::uint32_t>(card.mode.vdisplay)}});
@@ -2040,7 +2230,11 @@ void RuntimeBackend::repaint(DrmOutput& card) {
   transform_frame(cursor_frame, output_config, physical, logical_origin);
 
   if (!card.overview && !tag && !continue_animation && !error_popup_visible_ && cursor_frame.draws.empty() &&
-      !card.needs_modeset && !card.hdr.active && monotonic_ms() - last_capture_ms_ > 2000U && try_direct_scanout(card)) return;
+      !card.needs_modeset && monotonic_ms() - last_capture_ms_ > 2000U && try_direct_scanout(card)) {
+    report_tearing(card);
+    return;
+  }
+  card.plane_pipeline = 0;
   int next = -1;
   for (int index = 0; index < static_cast<int>(card.scanout.size()); ++index)
     if (index != card.front_buffer && index != card.pending_buffer) { next = index; break; }
@@ -2096,6 +2290,24 @@ void RuntimeBackend::repaint(DrmOutput& card) {
   if (!commit_atomic_output(card, buffer.framebuffer, false)) {
     card.flip_pending = false;
     card.pending_buffer = -1;
+    return;
+  }
+  report_tearing(card);
+}
+
+void RuntimeBackend::report_tearing(DrmOutput& card) {
+  if (input_target_ == nullptr) return;
+  const auto& output_config = config_->output_for(card.output.connector);
+  for (const auto& surface : card.shm_textures) {
+    if (surface.removed || !surface.toplevel || surface.tearing == TearingMode::vsync) continue;
+    if (surface.id == card.tearing_result.surface) {
+      input_target_->notify_tearing(surface.id, card.tearing_result.torn, card.tearing_result.reason);
+      continue;
+    }
+    input_target_->notify_tearing(surface.id, false,
+        !output_config.allow_tearing ? TearingReason::disabled :
+        !card.device->async_flips ? TearingReason::unsupported :
+        !surface.fullscreen ? TearingReason::not_fullscreen : TearingReason::composited);
   }
 }
 
@@ -2168,6 +2380,12 @@ bool RuntimeBackend::try_direct_scanout(DrmOutput& card) {
       attributes.planes.size() > 4) return false;
   // Nothing new to flip; composition keeps frame callbacks paced by vblank.
   if (card.direct_front && card.direct_front->buffer_id == candidate->buffer_id) return false;
+  auto& device = *card.device;
+  const auto& output_config = config_->output_for(card.output.connector);
+  if (!card.plan_color(device.fd, candidate->image_description)) return false;
+  // AMD runs the cursor through the primary plane's pipeline too, so a visible cursor needs composition.
+  if (card.plane_pipeline != 0 && card.stage_cursor(output_config, cursor_x_, cursor_y_, cursor_visible_).visible)
+    return false;
   // Alpha is ignored on the primary plane, so opaque ARGB content scans out as XRGB.
   std::uint32_t format = attributes.format;
   if (format == DRM_FORMAT_ARGB8888) format = DRM_FORMAT_XRGB8888;
@@ -2175,7 +2393,6 @@ bool RuntimeBackend::try_direct_scanout(DrmOutput& card) {
   else if (format == DRM_FORMAT_ARGB2101010) format = DRM_FORMAT_XRGB2101010;
   else if (format == DRM_FORMAT_ABGR2101010) format = DRM_FORMAT_XBGR2101010;
   if (!input_target_->hold_buffer(candidate->buffer_id)) return false;
-  auto& device = *card.device;
   // GBM shares RADV's refcounted GEM handles; closing them by hand loses the device.
   gbm_import_fd_modifier_data import{};
   import.width = attributes.width;
@@ -2194,7 +2411,24 @@ bool RuntimeBackend::try_direct_scanout(DrmOutput& card) {
   if (bo != nullptr) gbm_bo_destroy(bo);
   const bool imported = framebuffer != 0;
   card.needs_repaint = false;
-  if (imported && commit_atomic_output(card, framebuffer, false)) {
+  auto reason = TearingReason::none;
+  bool tear = false;
+  if (candidate->tearing != TearingMode::vsync) {
+    const auto period = card.output.refresh_millihz == 0 ? 0 : 1000000000ULL / card.output.refresh_millihz;
+    // Adaptive tears only a frame that missed the vblank after the one now on screen.
+    const bool late = period != 0 && card.last_vblank_us != 0 && monotonic_us() > card.last_vblank_us + period;
+    const auto settled_color = card.plane_pipeline != 0 ? card.color_plan.serial : 0;
+    reason = !output_config.allow_tearing ? TearingReason::disabled :
+             !device.async_flips ? TearingReason::unsupported :
+             candidate->tearing == TearingMode::adaptive && !late ? TearingReason::on_time :
+             !card.direct_front || card.committed_color != settled_color ? TearingReason::refused :
+             TearingReason::none;
+    tear = reason == TearingReason::none;
+  }
+  bool torn = imported && tear && commit_atomic_output(card, framebuffer, false, true);
+  if (tear && !torn) reason = TearingReason::refused;
+  if (imported && (torn || commit_atomic_output(card, framebuffer, false))) {
+    card.tearing_result = {candidate->id, torn, reason};
     card.direct_pending = DrmOutput::DirectFrame{framebuffer, candidate->buffer_id};
     card.pending_buffer = -1;
     card.flip_pending = true;
@@ -2387,6 +2621,9 @@ void RuntimeBackend::add_drm_device(const char* path) {
     close_drm_device(*device);
     return;
   }
+  std::uint64_t async_cap = 0;
+  device->async_flips = drmGetCap(device->fd, DRM_CAP_ATOMIC_ASYNC_PAGE_FLIP, &async_cap) == 0 && async_cap != 0;
+  device->color_pipelines = drmSetClientCap(device->fd, DRM_CLIENT_CAP_PLANE_COLOR_PIPELINE, 1) == 0;
   device->gbm = gbm_create_device(device->fd);
   if (device->gbm == nullptr) {
     std::fprintf(stderr, "zwwm: DRM %s: gbm_create_device failed\n", path);
@@ -2499,6 +2736,7 @@ bool RuntimeBackend::initialize_atomic_output(DrmOutput& output,
     p.src_w = plane_property("SRC_W"); p.src_h = plane_property("SRC_H");
     p.crtc_x = plane_property("CRTC_X"); p.crtc_y = plane_property("CRTC_Y");
     p.crtc_w = plane_property("CRTC_W"); p.crtc_h = plane_property("CRTC_H");
+    if (device.color_pipelines) output.read_color_pipelines(device.fd);
   }
   if (p.connector_crtc == 0 || p.crtc_mode == 0 || p.crtc_active == 0 ||
       p.plane_fb == 0 || p.plane_crtc == 0 || p.src_x == 0 || p.src_y == 0 ||
@@ -2676,10 +2914,20 @@ bool RuntimeBackend::create_scanout(DrmOutput& output) {
   return true;
 }
 
-bool RuntimeBackend::commit_atomic_output(DrmOutput& output, std::uint32_t framebuffer, bool modeset) {
+bool RuntimeBackend::commit_atomic_output(DrmOutput& output, std::uint32_t framebuffer, bool modeset, bool async) {
   auto& device = *output.device;
   const auto& p = output.atomic;
   auto& cursor = output.cursor;
+  if (async) {
+    // Async flips may only change FB_ID, so the cursor and color state stay as last committed.
+    auto* request = drmModeAtomicAlloc();
+    if (request == nullptr) return false;
+    const bool success = drmModeAtomicAddProperty(request, output.plane_id, p.plane_fb, framebuffer) >= 0 &&
+        drmModeAtomicCommit(device.fd, request,
+                            DRM_MODE_ATOMIC_NONBLOCK | DRM_MODE_PAGE_FLIP_EVENT | DRM_MODE_PAGE_FLIP_ASYNC, &output) == 0;
+    drmModeAtomicFree(request);
+    return success;
+  }
   int saved_errno = 0;
   const auto commit = [&](const DrmOutput::CursorState& shown) {
     auto* request = drmModeAtomicAlloc();
@@ -2690,6 +2938,12 @@ bool RuntimeBackend::commit_atomic_output(DrmOutput& output, std::uint32_t frame
     };
     add(output.plane_id, p.plane_fb, framebuffer);
     add(output.plane_id, p.plane_crtc, output.crtc_id);
+    if (output.color_pipeline_property != 0) {
+      add(output.plane_id, output.color_pipeline_property, output.plane_pipeline);
+      if (output.plane_pipeline != 0)
+        for (const auto& [object, property, value] : output.color_plan.properties)
+          add(static_cast<std::uint32_t>(object), static_cast<std::uint32_t>(property), value);
+    }
     if (cursor.id != 0) {
       add(cursor.id, cursor.fb, shown.visible ? cursor.buffers[static_cast<std::size_t>(shown.buffer)].framebuffer : 0);
       add(cursor.id, cursor.crtc, shown.visible ? output.crtc_id : 0);
@@ -2768,7 +3022,10 @@ bool RuntimeBackend::commit_atomic_output(DrmOutput& output, std::uint32_t frame
     std::fprintf(stderr, "zwwm: DRM %s: cursor plane rejected on connector %u (%s); composing the cursor\n",
                  device.path.c_str(), output.connector_id, std::strerror(refused));
   }
-  if (success) output.cursor_dirty = false;
+  if (success) {
+    output.cursor_dirty = false;
+    output.committed_color = output.plane_pipeline != 0 ? output.color_plan.serial : 0;
+  }
   if (!success) {
     last_error_ = std::string(modeset ? "atomic modeset failed: " : "atomic page flip failed: ") +
                   std::strerror(saved_errno);
@@ -3069,6 +3326,9 @@ void RuntimeBackend::close_drm_output(DrmOutput& output) {
   output.mode_blob = 0;
   if (output.hdr_blob != 0) drmModeDestroyPropertyBlob(device.fd, output.hdr_blob);
   output.hdr_blob = 0;
+  if (output.color_plan.blob != 0) drmModeDestroyPropertyBlob(device.fd, output.color_plan.blob);
+  output.color_plan = {};
+  output.plane_pipeline = output.committed_color = 0;
 }
 
 void RuntimeBackend::close_drm_device(DrmDevice& device) {

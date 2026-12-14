@@ -168,6 +168,7 @@ protocol_specs = [
   ['zwwm-edge-swipe-v1', join_paths(meson.project_source_root(), 'zwwm-protocols/protocols/zwwm-edge-swipe-v1.zxml')],
   ['zwwm-capture-access-v1', join_paths(meson.project_source_root(), 'zwwm-protocols/protocols/zwwm-capture-access-v1.zxml')],
   ['zwwm-hdr-v1', join_paths(meson.project_source_root(), 'zwwm-protocols/protocols/zwwm-hdr-v1.zxml')],
+  ['zwwm-tearing-control-v1', join_paths(meson.project_source_root(), 'zwwm-protocols/protocols/zwwm-tearing-control-v1.zxml')],
 ]
 
 protocol_server_headers = []
@@ -349,6 +350,7 @@ compositor_sources = [
   'zwwm/src/compositor_server_output_power.cpp',
   'zwwm/src/compositor_server_touch.cpp',
   'zwwm/src/compositor_server_idle.cpp',
+  'zwwm/src/compositor_server_tearing.cpp',
   'zwwm/src/compositor_server_layer_shell.cpp',
   'zwwm/src/compositor_server_focus_grab.cpp',
   'zwwm/src/compositor_server_decoration.cpp',
@@ -594,7 +596,7 @@ install_data('zwwm/data/zwwm.desktop', install_dir: get_option('datadir') / 'way
 install_headers('zwwm/include/zwwm/plugin.hpp', subdir: 'zwwm')
 foreach installed_protocol : ['zwwm-layer-shell-v1', 'zwwm-client-connection-v1', 'xwlr-layer-shell-v1',
                               'zwwm-decoration-manager-v1', 'zwwm-virtual-keyboard-v1', 'zwwm-window-manager-v1',
-                              'zwwm-layout-manager-v1', 'zwwm-hdr-v1']
+                              'zwwm-layout-manager-v1', 'zwwm-hdr-v1', 'zwwm-tearing-control-v1']
   custom_target(
     installed_protocol + '-xml',
     input: 'zwwm-protocols/protocols/' + installed_protocol + '.zxml',

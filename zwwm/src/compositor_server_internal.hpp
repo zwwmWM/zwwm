@@ -175,6 +175,9 @@ struct SurfaceState {
   struct HdrSurfaceState* hdr_surface = nullptr;
   std::optional<renderer::ImageDescription> pending_image_description, current_image_description;
   bool image_description_changed = false;
+  struct TearingControlState* tearing_control = nullptr;
+  struct ZwwmTearingState* zwwm_tearing = nullptr;
+  TearingMode pending_tearing = TearingMode::vsync, current_tearing = TearingMode::vsync;
   OutputId entered_output;
   ViewportConfig pending_viewport, current_viewport; bool viewport_changed = false;
   std::int32_t pending_buffer_scale = 1, current_buffer_scale = 1; bool buffer_scale_changed = false;
@@ -252,6 +255,7 @@ struct ProtocolGlobals {
   std::uint32_t xwlr_layer_shell = 0;
   std::uint32_t relative_pointer_manager = 0;
   std::uint32_t idle_notifier = 0;
+  std::uint32_t tearing_control_manager = 0, zwwm_tearing_control_manager = 0;
   std::uint32_t idle_inhibit_manager = 0, text_input_manager = 0, input_method_manager = 0;
   std::uint32_t virtual_keyboard_v1_manager = 0, edge_swipe_manager = 0, output_power_manager = 0;
   Observer* observer = nullptr;
@@ -492,6 +496,11 @@ void bind_relative_pointer_manager(zwayland::server::Client*, void*, std::uint32
 void bind_idle_notifier(zwayland::server::Client*, void*, std::uint32_t, std::uint32_t);
 void idle_activity(SeatState* seat);
 void bind_idle_inhibit_manager(zwayland::server::Client*, void*, std::uint32_t, std::uint32_t);
+void bind_tearing_control_manager(zwayland::server::Client*, void*, std::uint32_t, std::uint32_t);
+void bind_zwwm_tearing_control_manager(zwayland::server::Client*, void*, std::uint32_t, std::uint32_t);
+void send_tearing_capabilities(SurfaceState* surface);
+void tearing_output_changed(Observer* observer);
+void send_tearing_presentation(SurfaceState* surface, bool torn, TearingReason reason);
 void bind_text_input_manager(zwayland::server::Client*, void*, std::uint32_t, std::uint32_t);
 void bind_input_method_manager(zwayland::server::Client*, void*, std::uint32_t, std::uint32_t);
 void bind_virtual_keyboard_v1_manager(zwayland::server::Client*, void*, std::uint32_t, std::uint32_t);
