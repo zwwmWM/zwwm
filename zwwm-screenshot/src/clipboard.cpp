@@ -8,7 +8,10 @@
 #include <csignal>
 #include <cstdlib>
 #include <fcntl.h>
+#include <linux/close_range.h>
 #include <memory>
+#include <poll.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 namespace {
@@ -86,7 +89,11 @@ bool serve(State& state) {
   const std::uint32_t device =
       protocol::zwlr_data_control_manager_v1_get_data_device(*state.display, state.manager->id, state.seat);
   protocol::zwlr_data_control_device_v1_set_selection(*state.display, device, state.display->find_proxy(source));
-  if (!state.display->flush()) return false;
+  if (!state.display->roundtrip() || state.cancelled) return false;
+  // Tells the parent the selection is ours, then lets stdout go.
+  if (write(STDOUT_FILENO, "1", 1) != 1) return false;
+  const int null = open("/dev/null", O_WRONLY | O_CLOEXEC);
+  if (null >= 0) dup2(null, STDOUT_FILENO);
   while (!state.cancelled)
     if (!state.display->dispatch() || !state.display->flush()) break;
   return true;
@@ -101,25 +108,35 @@ bool offer_clipboard(const std::string& executable, const std::string& bytes, co
   for (std::string& argument : arguments) argv.push_back(argument.data());
   argv.push_back(nullptr);
   int pipe_fds[2];
+  int ready_fds[2];
   if (pipe2(pipe_fds, O_CLOEXEC) != 0) return false;
-  const pid_t child = fork();
-  if (child < 0) {
+  if (pipe2(ready_fds, O_CLOEXEC) != 0) {
     close(pipe_fds[0]);
     close(pipe_fds[1]);
     return false;
   }
+  const pid_t child = fork();
+  if (child < 0) {
+    for (int fd : {pipe_fds[0], pipe_fds[1], ready_fds[0], ready_fds[1]}) close(fd);
+    return false;
+  }
   if (child == 0) {
+    // Window capture leaves signals blocked and fds open; start the server clean.
+    sigset_t none;
+    sigemptyset(&none);
+    sigprocmask(SIG_SETMASK, &none, nullptr);
+    std::signal(SIGPIPE, SIG_DFL);
     setsid();
     dup2(pipe_fds[0], STDIN_FILENO);
+    dup2(ready_fds[1], STDOUT_FILENO);
     const int null = open("/dev/null", O_WRONLY | O_CLOEXEC);
-    if (null >= 0) {
-      dup2(null, STDOUT_FILENO);
-      dup2(null, STDERR_FILENO);
-    }
+    if (null >= 0) dup2(null, STDERR_FILENO);
+    syscall(SYS_close_range, 3U, ~0U, 0U);
     execv(argv[0], argv.data());
     _exit(127);
   }
   close(pipe_fds[0]);
+  close(ready_fds[1]);
   std::signal(SIGPIPE, SIG_IGN);
   bool written = true;
   for (std::size_t done = 0; written && done < bytes.size();) {
@@ -129,7 +146,11 @@ bool offer_clipboard(const std::string& executable, const std::string& bytes, co
     else done += static_cast<std::size_t>(count);
   }
   close(pipe_fds[1]);
-  return written;
+  char confirmed = 0;
+  pollfd ready{ready_fds[0], POLLIN, 0};
+  if (written && poll(&ready, 1, 3000) > 0 && read(ready_fds[0], &confirmed, 1) != 1) confirmed = 0;
+  close(ready_fds[0]);
+  return written && confirmed == '1';
 }
 
 int serve_clipboard(const std::vector<std::string>& mime_types) {
