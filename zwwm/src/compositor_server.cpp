@@ -2415,13 +2415,13 @@ void surface_commit(zwayland::server::Client*, zwayland::server::Resource* r) {
       const std::int32_t old_x = old_constraint == seat->constraints.end() ? 0 : (*old_constraint)->x;
       const std::int32_t old_y = old_constraint == seat->constraints.end() ? 0 : (*old_constraint)->y;
       std::int32_t local_x = seat->pointer_x - sx, local_y = seat->pointer_y - sy;
-      if (root(s) != nullptr && root(s)->xdg_surface != nullptr) {
+      if (managed_surface(s)) {
         surface_local_from_global(s, seat->pointer_x, seat->pointer_y, &local_x, &local_y);
       }
       update_pointer_constraints(seat, local_x, local_y);
       if (old_constraint != seat->constraints.end() && (*old_constraint)->active &&
           (old_x != (*old_constraint)->x || old_y != (*old_constraint)->y)) {
-        if (root(s) != nullptr && root(s)->xdg_surface != nullptr)
+        if (managed_surface(s))
           surface_global_from_local(s, (*old_constraint)->x, (*old_constraint)->y, &seat->pointer_x, &seat->pointer_y);
         else {
           seat->pointer_x = sx + (*old_constraint)->x;
@@ -2435,6 +2435,7 @@ void surface_commit(zwayland::server::Client*, zwayland::server::Resource* r) {
         sync_pointer_position(seat);
       }
     }
+    if (new_buffer_attached && s->parent == nullptr && root(seat->pointer_focus) != s) rebase_pointer(s->observer);
   }
   notify_surface(s);
   if (previous_buffer != nullptr) {
@@ -5069,6 +5070,10 @@ void route_pointer_motion(SeatState* seat, std::uint32_t time, SurfaceState* hit
     const bool in_chain = next != nullptr && next->xdg_surface != nullptr && next->xdg_surface->popup != nullptr && popup_descendant(next->xdg_surface->popup, root_popup);
     next = in_chain ? next : seat->popup_grab->xdg->surface;
   }
+  // Entering a surface with a pending lock: start at its hint so the client sees no jump.
+  if (next != nullptr && seat->pointer_focus != next && active_constraint(seat) == nullptr)
+    for (auto* pending : seat->constraints)
+      if (pending->surface == next && pending->locked && !pending->defunct && pending->pointer != nullptr) apply_cursor_hint(pending);
   std::int32_t next_x = 0, next_y = 0;
   if (next != nullptr && managed_surface(next)) surface_local_from_global(next, seat->pointer_x, seat->pointer_y, &next_x, &next_y);
   else if (next != nullptr) { absolute_position(next, &next_x, &next_y); next_x = seat->pointer_x - next_x; next_y = seat->pointer_y - next_y; }
@@ -5107,6 +5112,20 @@ void route_pointer_motion(SeatState* seat, std::uint32_t time, SurfaceState* hit
     send_pointer_frame(seat, client);
   }
   sync_pointer_position(seat);
+}
+// Moves pointer focus to what is now under a still cursor; games lock before ever seeing motion.
+void rebase_pointer(Observer* observer) {
+  auto* seat = observer == nullptr ? nullptr : observer->seat;
+  if (seat == nullptr || observer->overview_visible || seat->pointer_grab != nullptr || seat->popup_grab != nullptr ||
+      seat->drag_origin != nullptr || seat->compositor_interactive || seat->canvas_panning ||
+      active_constraint(seat) != nullptr) return;
+  auto* hit = surface_at_global(observer, seat->pointer_x, seat->pointer_y);
+  if (hit == seat->pointer_focus) return;
+  std::int32_t x = 0, y = 0;
+  if (hit != nullptr && managed_surface(hit)) surface_local_from_global(hit, seat->pointer_x, seat->pointer_y, &x, &y);
+  else if (hit != nullptr) { absolute_position(hit, &x, &y); x = seat->pointer_x - x; y = seat->pointer_y - y; }
+  seat->hit_target = hit;
+  set_pointer_focus(seat, hit, x, y);
 }
 }  // namespace detail
 void CompositorServer::pointer_motion(std::uint32_t time, std::uint64_t id, std::int32_t x, std::int32_t y) {
