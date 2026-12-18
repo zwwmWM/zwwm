@@ -14,7 +14,36 @@ endif
 
 strict_cpp = ['-Wall', '-Wextra', '-Wpedantic', '-Werror']
 runtime_cpp = ['-Wall', '-Wextra', '-Wpedantic']
-version_cpp = ['-DZWWM_VERSION="' + meson.project_version() + '"']
+# A git checkout not sitting on the release tag in .version is a git-rolling-<commit> build.
+# Without git (release tarballs, Nix sources) the version is .version's.
+zwwm_version = meson.project_version()
+git = find_program('git', required: false, native: true)
+if git.found()
+  source_root = meson.project_source_root()
+  git_prefix = run_command(git, '-C', source_root, 'rev-parse', '--show-prefix', check: false)
+  # Only zwwm's own checkout counts, not a repository it is vendored into.
+  if git_prefix.returncode() == 0 and git_prefix.stdout().strip() == ''
+    git_tag = run_command(git, '-C', source_root, 'describe', '--tags', '--exact-match', 'HEAD', check: false)
+    if git_tag.returncode() != 0 or git_tag.stdout().strip() != zwwm_version
+      git_commit = run_command(git, '-C', source_root, 'rev-parse', '--short', 'HEAD', check: true)
+      zwwm_version = 'git-rolling-' + git_commit.stdout().strip()
+    endif
+    # Copied files are regeneration inputs: meson reconfigures when HEAD moves or a tag is packed.
+    git_dir = run_command(git, '-C', source_root, 'rev-parse', '--absolute-git-dir', check: true).stdout().strip()
+    git_ref = run_command(git, '-C', source_root, 'symbolic-ref', '-q', 'HEAD', check: false)
+    git_watch = ['HEAD', 'packed-refs']
+    if git_ref.returncode() == 0
+      git_watch += git_ref.stdout().strip()
+    endif
+    foreach watched : git_watch
+      if import('fs').is_file(git_dir / watched)
+        configure_file(input: git_dir / watched, output: 'git-' + watched.underscorify(), copy: true)
+      endif
+    endforeach
+  endif
+endif
+message('zwwm version: ' + zwwm_version)
+version_cpp = ['-DZWWM_VERSION="' + zwwm_version + '"']
 data_cpp = [
   '-DZWWM_DATA_DIR="' + (get_option('prefix') / get_option('datadir') / 'zwwm') + '"',
   '-DZWWM_SOURCE_DATA_DIR="' + (meson.project_source_root() / 'zwwm' / 'data') + '"',
