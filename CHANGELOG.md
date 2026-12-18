@@ -46,7 +46,9 @@ All notable changes to zwwm are documented here.
 
 ### Packaging
 
-- Debian images install ca-certificates.
+- Debian 13 is temporarily unsupported and has no package: its kernel
+  headers, libdrm and PipeWire are too old for zwwm. It returns once Debian's
+  stable release catches up.
 
 ## 1.2.0 - 2026-12-10
 

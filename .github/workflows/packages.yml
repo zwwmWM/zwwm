@@ -2,7 +2,7 @@ name: packages
 
 # Runs for release tags such as 0.2.0-alpha.2; the manual trigger builds without publishing.
 # Every directory under packaging/ with an image file (container) or a vm file
-# (FreeBSD release) is one distribution.
+# (FreeBSD release) is one distribution, unless it holds an "unsupported" file.
 on:
   push:
     tags:
@@ -27,6 +27,8 @@ jobs:
             entries=()
             for dir in packaging/*/; do
               [[ -f $dir$kind ]] || continue
+              # An "unsupported" file parks a distribution; it says why.
+              [[ -f ${dir}unsupported ]] && continue
               entries+=("{\"name\":\"$(basename "$dir")\",\"$kind\":\"$(tr -d '[:space:]' < "$dir$kind")\"}")
             done
             output=containers
