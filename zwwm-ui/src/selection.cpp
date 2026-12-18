@@ -250,7 +250,7 @@ void Selection::build(vw::Ui& ui, const vw::Output& output) {
 
   if (frame(name) == nullptr && options_.capture) {
     if (std::optional<vw::Bitmap> image = options_.capture(output); image && !image->empty())
-      frames_.push_back({name, std::move(*image)});
+      frames_.push_back({name, std::move(*image), {}});
   }
   if (const ScreenFrame* shot = frame(name); shot != nullptr)
     ui.image({.bitmap = shot->image, .width = width, .height = height, .fit = vw::ImageFit::stretch});
