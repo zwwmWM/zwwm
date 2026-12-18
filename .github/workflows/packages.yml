@@ -1,7 +1,7 @@
 name: packages
 
 # Release tags publish; manual runs only build. Each packaging/ directory with an image or vm
-# file is one distribution.
+# file is one distribution, unless it holds an "unsupported" file.
 on:
   push:
     tags:
@@ -26,6 +26,8 @@ jobs:
             entries=()
             for dir in packaging/*/; do
               [[ -f $dir$kind ]] || continue
+              # An "unsupported" file parks a distribution; it says why.
+              [[ -f ${dir}unsupported ]] && continue
               entries+=("{\"name\":\"$(basename "$dir")\",\"$kind\":\"$(tr -d '[:space:]' < "$dir$kind")\"}")
             done
             output=containers
