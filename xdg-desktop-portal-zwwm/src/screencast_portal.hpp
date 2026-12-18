@@ -51,6 +51,11 @@ class ScreenCastPortal {
     std::uint64_t dialog = 0;
     std::uint64_t timeout = 0;
     std::unique_ptr<PipeWireStream> stream;
+    // The stream buffer the in-flight capture renders into.
+    std::optional<DmabufTarget> target;
+    // Keys of stream buffers that got a wl_buffer, released with the stream.
+    std::vector<std::uint64_t> target_keys;
+    std::uint32_t reference_luminance = 0;
     bool pipewire_ready = false;
     bool presentation_pending = false;
   };

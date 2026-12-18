@@ -5,6 +5,7 @@
 #include "capture_client.hpp"
 
 #include <ext-zwwm-toplevels-unstable-v1-zwayland-client.hpp>
+#include <linux-dmabuf-zwayland-client.hpp>
 #include <zwwm-screencopy-view-unstable-v1-zwayland-client.hpp>
 #include <zwayland/client/core.hpp>
 #include <zwayland/wire/message.hpp>
@@ -14,7 +15,10 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
+#include <optional>
+#include <span>
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -64,7 +68,13 @@ struct CaptureClient::Impl {
     void* mapping = nullptr;
     std::size_t size = 0;
     std::uint32_t width = 0, height = 0, stride = 0, format = 0, flags = 0;
-    bool copySent = false;
+    std::optional<DmabufTarget> target;
+    std::vector<std::uint32_t> dmabufFormats;
+    std::vector<std::pair<std::uint32_t, std::uint64_t>> dmabufModifiers;
+    std::optional<dev_t> dmabufDevice;
+    std::uint32_t referenceLuminance = 0, maximumLuminance = 0;
+    bool hdr = false;
+    bool copySent = false, toTarget = false, unrendered = false;
   };
   struct Toplevel {
     Impl* owner = nullptr;
@@ -94,6 +104,8 @@ struct CaptureClient::Impl {
   zwayland::client::Proxy* shm = nullptr;
   zwayland::client::Proxy* screencopy = nullptr;
   zwayland::client::Proxy* toplevelManager = nullptr;
+  zwayland::client::Proxy* dmabuf = nullptr;
+  std::unordered_map<std::uint64_t, zwayland::client::Proxy*> targets;
   std::uint32_t screencopyName = 0, toplevelName = 0;
   std::string error;
   bool unavailable = false;
@@ -137,7 +149,23 @@ struct CaptureClient::Impl {
     auto owned = std::move(found->second);
     frames.erase(found);
     CaptureFrame image;
-    if (ready && owned->mapping != nullptr) {
+    image.dmabuf_device = owned->dmabufDevice;
+    image.dmabuf_modifiers = owned->dmabufModifiers;
+    image.hdr = owned->hdr;
+    image.reference_luminance = owned->referenceLuminance;
+    image.maximum_luminance = owned->maximumLuminance;
+    if (ready && owned->unrendered) {
+      image.width = owned->width;
+      image.height = owned->height;
+      image.unrendered = true;
+    } else if (ready && owned->toTarget) {
+      image.width = owned->width;
+      image.height = owned->height;
+      image.ten_bit = owned->format == protocol::WL_SHM_FORMAT_XBGR2101010;
+      image.dmabuf = true;
+      image.seconds = seconds;
+      image.nanoseconds = nanoseconds;
+    } else if (ready && owned->mapping != nullptr) {
       const bool invert = (owned->flags & protocol::ZWWM_SCREENCOPY_FRAME_V1_FLAGS_Y_INVERT) != 0;
       image.width = owned->width;
       image.ten_bit = owned->format == protocol::WL_SHM_FORMAT_XBGR2101010;
@@ -154,11 +182,32 @@ struct CaptureClient::Impl {
     }
     const std::uint64_t id = owned->id;
     cleanupFrame(*owned);
-    if (!ready || image.xrgb.empty()) { if (q->on_failed) q->on_failed(id); }
+    if (!ready || (image.xrgb.empty() && !image.dmabuf && !image.unrendered)) { if (q->on_failed) q->on_failed(id); }
     else if (q->on_captured) q->on_captured(id, std::move(image));
   }
 
-  bool addFrame(std::uint64_t id, zwayland::client::Proxy* proxy) {
+  zwayland::client::Proxy* targetBuffer(const DmabufTarget& target) {
+    if (const auto found = targets.find(target.key); found != targets.end()) return found->second;
+    if (dmabuf == nullptr || target.planes.empty() ||
+        std::ranges::any_of(target.planes, [](const DmabufPlane& plane) { return plane.fd < 0; }))
+      return nullptr;
+    const std::uint32_t params = protocol::zwp_linux_dmabuf_v1_create_params(*display, dmabuf->id);
+    for (std::uint32_t index = 0; index < target.planes.size(); ++index) {
+      const DmabufPlane& plane = target.planes[index];
+      protocol::zwp_linux_buffer_params_v1_add(*display, params, plane.fd, index, plane.offset, plane.stride,
+                                               static_cast<std::uint32_t>(target.modifier >> 32U),
+                                               static_cast<std::uint32_t>(target.modifier));
+    }
+    const std::uint32_t id = protocol::zwp_linux_buffer_params_v1_create_immed(
+        *display, params, static_cast<std::int32_t>(target.width), static_cast<std::int32_t>(target.height),
+        target.format, 0);
+    protocol::zwp_linux_buffer_params_v1_destroy(*display, params);
+    auto* buffer = display->find_proxy(id);
+    if (buffer != nullptr) targets.emplace(target.key, buffer);
+    return buffer;
+  }
+
+  bool addFrame(std::uint64_t id, zwayland::client::Proxy* proxy, const DmabufTarget* target) {
     if (id == 0 || proxy == nullptr || frames.contains(id)) {
       if (proxy != nullptr) protocol::zwwm_screencopy_frame_v1_destroy(*display, proxy->id);
       return false;
@@ -167,6 +216,7 @@ struct CaptureClient::Impl {
     frame->owner = this;
     frame->id = id;
     frame->frame = proxy;
+    if (target != nullptr) frame->target = *target;
     proxy->set_data(frame.get());
     frames.emplace(id, std::move(frame));
     flush();
@@ -208,6 +258,61 @@ struct FrameHandler {
               std::uint32_t height, std::uint32_t stride) const {
     auto* frame = proxy.data<CaptureClient::Impl::Frame>();
     if (frame == nullptr) return;
+    frame->format = format; frame->width = width; frame->height = height; frame->stride = stride;
+    // Version 2 lists DMA-BUF formats before buffer_done; the choice waits for it.
+    if (proxy.version >= 2) return;
+    if (!frame->target) return copyShm(*frame);
+    std::fprintf(stderr, "xdg-desktop-portal-zwwm: frame not captured: the compositor cannot render into DMA-BUFs\n");
+    frame->unrendered = true;
+    frame->owner->finishFrame(frame, true);
+  }
+  void dmabuf_device(zwayland::client::Proxy& proxy, std::span<const std::byte> device) const {
+    auto* frame = proxy.data<CaptureClient::Impl::Frame>();
+    if (frame == nullptr || device.size() != sizeof(dev_t)) return;
+    dev_t value{};
+    std::memcpy(&value, device.data(), sizeof(value));
+    frame->dmabufDevice = value;
+  }
+  void linux_dmabuf(zwayland::client::Proxy& proxy, std::uint32_t format, std::uint32_t width,
+                    std::uint32_t height) const {
+    auto* frame = proxy.data<CaptureClient::Impl::Frame>();
+    if (frame != nullptr && width == frame->width && height == frame->height) frame->dmabufFormats.push_back(format);
+  }
+  void dmabuf_modifier(zwayland::client::Proxy& proxy, std::uint32_t format, std::uint32_t hi, std::uint32_t lo) const {
+    if (auto* frame = proxy.data<CaptureClient::Impl::Frame>(); frame != nullptr)
+      frame->dmabufModifiers.emplace_back(format, (static_cast<std::uint64_t>(hi) << 32U) | lo);
+  }
+  void hdr(zwayland::client::Proxy& proxy, std::uint32_t reference, std::uint32_t maximum) const {
+    auto* frame = proxy.data<CaptureClient::Impl::Frame>();
+    if (frame == nullptr) return;
+    frame->hdr = true;
+    frame->referenceLuminance = reference;
+    frame->maximumLuminance = maximum;
+  }
+  void buffer_done(zwayland::client::Proxy& proxy) const {
+    auto* frame = proxy.data<CaptureClient::Impl::Frame>();
+    if (frame == nullptr || frame->copySent) return;
+    const auto& target = frame->target;
+    const bool direct = target && target->width == frame->width && target->height == frame->height &&
+        std::ranges::contains(frame->dmabufFormats, target->format) &&
+        std::ranges::contains(frame->dmabufModifiers, std::pair{target->format, target->modifier});
+    if (!target) return copyShm(*frame);
+    auto* buffer = direct ? frame->owner->targetBuffer(*target) : nullptr;
+    if (buffer == nullptr) {
+      std::fprintf(stderr, "xdg-desktop-portal-zwwm: frame not captured: %s\n",
+                   direct ? "could not create a wl_buffer for the PipeWire DMA-BUF"
+                          : "the compositor does not render this frame into the PipeWire DMA-BUF's format and modifier");
+      frame->unrendered = true;
+      return frame->owner->finishFrame(frame, true);
+    }
+    frame->copySent = true;
+    frame->toTarget = true;
+    protocol::zwwm_screencopy_frame_v1_copy(*frame->owner->display, frame->frame->id, buffer);
+    if (!frame->owner->flush()) frame->owner->disconnect();
+  }
+  static void copyShm(CaptureClient::Impl::Frame& frameRef) {
+    auto* frame = &frameRef;
+    const std::uint32_t format = frame->format, width = frame->width, height = frame->height, stride = frame->stride;
     const bool known = format == protocol::WL_SHM_FORMAT_XRGB8888 || format == protocol::WL_SHM_FORMAT_XBGR2101010;
     if (frame->copySent || !known || width == 0 || height == 0 ||
         width > static_cast<std::uint32_t>(INT32_MAX / 4) || stride != width * 4U ||
@@ -215,7 +320,6 @@ struct FrameHandler {
       frame->owner->finishFrame(frame, false);
       return;
     }
-    frame->format = format; frame->width = width; frame->height = height; frame->stride = stride;
     frame->size = static_cast<std::size_t>(stride) * height;
     zwayland::wire::FileDescriptor fd(
         memfd_create("zwwm-screencopy-client", MFD_CLOEXEC));
@@ -253,13 +357,23 @@ struct FrameHandler {
     if (auto* frame = proxy.data<CaptureClient::Impl::Frame>(); frame != nullptr)
       frame->owner->finishFrame(frame, true, (static_cast<std::uint64_t>(hi) << 32U) | lo, nanoseconds);
   }
-  void failed(zwayland::client::Proxy& proxy, std::uint32_t) const {
-    if (auto* frame = proxy.data<CaptureClient::Impl::Frame>(); frame != nullptr)
-      frame->owner->finishFrame(frame, false);
+  void failed(zwayland::client::Proxy& proxy, std::uint32_t reason) const {
+    auto* frame = proxy.data<CaptureClient::Impl::Frame>();
+    if (frame == nullptr) return;
+    if (frame->toTarget)
+      std::fprintf(stderr, "xdg-desktop-portal-zwwm: the compositor could not render into the PipeWire DMA-BUF "
+                           "(failure %u; its log says why)\n", reason);
+    frame->owner->finishFrame(frame, false);
   }
 };
 
 struct ShmHandler { void format(zwayland::client::Proxy&, std::uint32_t) const {} };
+
+// Buffers are made for the layouts each frame announces; the global's list is not needed.
+struct DmabufHandler {
+  void format(zwayland::client::Proxy&, std::uint32_t) const {}
+  void modifier(zwayland::client::Proxy&, std::uint32_t, std::uint32_t, std::uint32_t) const {}
+};
 
 struct OutputHandler {
   void geometry(zwayland::client::Proxy& proxy, std::int32_t x, std::int32_t y,
@@ -368,11 +482,14 @@ struct RegistryHandler {
     } else if (interface == protocol::zwwm_screencopy_view_manager_v1_interface.name) {
       owner->screencopyName = name;
       owner->screencopy = zwayland::client::core::bind(
-          *owner->display, registry, name, protocol::zwwm_screencopy_view_manager_v1_interface, 1);
+          *owner->display, registry, name, protocol::zwwm_screencopy_view_manager_v1_interface, std::min(version, 2U));
     } else if (interface == protocol::ext_zwwm_toplevels_v1_interface.name) {
       owner->toplevelName = name;
       owner->toplevelManager = zwayland::client::core::bind(
-          *owner->display, registry, name, protocol::ext_zwwm_toplevels_v1_interface, 1);
+          *owner->display, registry, name, protocol::ext_zwwm_toplevels_v1_interface, std::min(version, 2U));
+    } else if (interface == protocol::zwp_linux_dmabuf_v1_interface.name && version >= 3) {
+      owner->dmabuf = zwayland::client::core::bind(
+          *owner->display, registry, name, protocol::zwp_linux_dmabuf_v1_interface, 3);
     }
   }
   void global_remove(zwayland::client::Proxy&, std::uint32_t name) const {
@@ -410,6 +527,8 @@ CaptureClient::~CaptureClient() {
       protocol::ext_zwwm_toplevels_v1_destroy(*impl_->display, impl_->toplevelManager->id);
     if (impl_->screencopy != nullptr)
       protocol::zwwm_screencopy_view_manager_v1_destroy(*impl_->display, impl_->screencopy->id);
+    for (const auto& [_, buffer] : impl_->targets) protocol::wl_buffer_destroy(*impl_->display, buffer->id);
+    if (impl_->dmabuf != nullptr) protocol::zwp_linux_dmabuf_v1_destroy(*impl_->display, impl_->dmabuf->id);
     for (auto& output : impl_->outputs) impl_->releaseOutput(*output);
     if (impl_->shm != nullptr) impl_->display->destroy_proxy(impl_->shm->id);
     if (impl_->registry != nullptr) impl_->display->destroy_proxy(impl_->registry->id);
@@ -438,6 +557,7 @@ bool CaptureClient::start() {
       std::make_unique<zwayland::wire::Connection>(wayland[1]));
   zwayland::client::core::observe_registry(*impl_->display, RegistryHandler{impl_.get()});
   protocol::wl_shm_observe(*impl_->display, ShmHandler{});
+  protocol::zwp_linux_dmabuf_v1_observe(*impl_->display, DmabufHandler{});
   protocol::wl_output_observe(*impl_->display, OutputHandler{});
   protocol::zwwm_screencopy_view_manager_v1_observe(
       *impl_->display, ScreencopyHandler{impl_.get()});
@@ -470,21 +590,31 @@ bool CaptureClient::drain_capability() {
   return true;
 }
 
-bool CaptureClient::request_output(std::uint64_t request, std::uint64_t output_id, bool cursor) {
+bool CaptureClient::request_output(std::uint64_t request, std::uint64_t output_id, bool cursor,
+                                   const DmabufTarget* target) {
   auto* output = impl_->output(output_id);
   if (impl_->unavailable || impl_->screencopy == nullptr || output == nullptr) return false;
   const std::uint32_t id = protocol::zwwm_screencopy_view_manager_v1_capture_output(
       *impl_->display, impl_->screencopy->id, output->proxy, cursor ? 1 : 0);
-  return impl_->addFrame(request, impl_->display->find_proxy(id));
+  return impl_->addFrame(request, impl_->display->find_proxy(id), target);
 }
 
-bool CaptureClient::request_toplevel(std::uint64_t request, std::uint64_t toplevel, bool cursor) {
+bool CaptureClient::request_toplevel(std::uint64_t request, std::uint64_t toplevel, bool cursor,
+                                     const DmabufTarget* target) {
   const auto found = std::find_if(impl_->toplevels.begin(), impl_->toplevels.end(),
       [toplevel](const auto& item) { return !item->closed && item->source.id == toplevel; });
   if (impl_->unavailable || found == impl_->toplevels.end()) return false;
   const std::uint32_t id = protocol::ext_zwwm_toplevel_handle_v1_capture(
       *impl_->display, (*found)->handle->id, cursor ? 1 : 0);
-  return impl_->addFrame(request, impl_->display->find_proxy(id));
+  return impl_->addFrame(request, impl_->display->find_proxy(id), target);
+}
+
+void CaptureClient::forget_target(std::uint64_t key) {
+  const auto found = impl_->targets.find(key);
+  if (found == impl_->targets.end()) return;
+  if (impl_->display != nullptr && !impl_->unavailable) protocol::wl_buffer_destroy(*impl_->display, found->second->id);
+  impl_->targets.erase(found);
+  if (!impl_->unavailable && !impl_->flush()) impl_->disconnect();
 }
 
 void CaptureClient::cancel(std::uint64_t request) {

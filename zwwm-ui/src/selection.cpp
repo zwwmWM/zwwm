@@ -130,13 +130,13 @@ void Selection::finish(std::optional<SelectionResult> result) {
   if (done) done(std::move(result));
 }
 
-vw::Bitmap Selection::frozen(const std::string& output, Rect area) const {
+vw::Bitmap Selection::frozen(const std::string& output, Rect area, bool hdr) const {
   const ScreenFrame* shot = frame(output);
   const std::optional<vw::Output> info = vw::output(output);
   if (shot == nullptr || !info || info->width == 0 || info->height == 0) return {};
   const double sx = shot->image.width / static_cast<double>(info->width);
   const double sy = shot->image.height / static_cast<double>(info->height);
-  return crop(shot->image, {static_cast<int>(std::floor(area.x * sx)), static_cast<int>(std::floor(area.y * sy)),
+  return crop(hdr ? shot->hdr : shot->image, {static_cast<int>(std::floor(area.x * sx)), static_cast<int>(std::floor(area.y * sy)),
                             static_cast<int>(std::ceil(area.width * sx)), static_cast<int>(std::ceil(area.height * sy))});
 }
 
@@ -145,7 +145,7 @@ void Selection::finish_region(const vw::Output& output) {
   const Rect area = normalized(start_x_, start_y_, end_x_, end_y_, width, height);
   if (area.width < 2 || area.height < 2 || frame(output.name) == nullptr || width <= 0 || height <= 0) return;
   finish(SelectionResult{.mode = SelectMode::region, .output = output.name, .area = area,
-                         .pixels = frozen(output.name, area)});
+                         .pixels = frozen(output.name, area), .hdr_pixels = frozen(output.name, area, true)});
 }
 
 void Selection::finish_output(const vw::Output& output) {
@@ -153,7 +153,7 @@ void Selection::finish_output(const vw::Output& output) {
   if (shot == nullptr) return;
   finish(SelectionResult{.mode = SelectMode::output, .output = output.name,
                          .area = {0, 0, static_cast<int>(output.width), static_cast<int>(output.height)},
-                         .pixels = shot->image});
+                         .pixels = shot->image, .hdr_pixels = shot->hdr});
 }
 
 void Selection::build_toolbar(vw::Ui& ui, float width) {
@@ -318,7 +318,7 @@ void Selection::build(vw::Ui& ui, const vw::Output& output) {
       if (!event.left()) return;
       if (const std::optional<WindowBox> window = window_at(event.x, event.y))
         finish(SelectionResult{.mode = SelectMode::window, .output = name, .area = window->rect, .window = window->id,
-                               .pixels = frozen(name, window->rect)});
+                               .pixels = frozen(name, window->rect), .hdr_pixels = frozen(name, window->rect, true)});
     };
   } else if (mode_ == SelectMode::output) {
     input.on_click = [this, output](const vw::ClickEvent& event) { if (event.left()) finish_output(output); };
@@ -350,7 +350,8 @@ void Selection::build(vw::Ui& ui, const vw::Output& output) {
           .input = {.on_click = [this, window, name](const vw::ClickEvent& event) {
                       if (event.left())
                         finish(SelectionResult{.mode = SelectMode::window, .output = name, .area = window.rect,
-                                               .window = window.id, .pixels = frozen(name, window.rect)});
+                                               .window = window.id, .pixels = frozen(name, window.rect),
+                                               .hdr_pixels = frozen(name, window.rect, true)});
                     },
                     .on_hover = [this, id = window.id, name](bool inside) {
                       if (inside) { hovered_ = id; hovered_output_ = name; }

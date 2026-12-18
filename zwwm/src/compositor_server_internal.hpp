@@ -142,7 +142,12 @@ struct Buffer {
   std::vector<SyncPoint> release_points;
 };
 Buffer* buffer_by_id(std::uint64_t id);
-struct DmabufState { std::vector<std::pair<std::uint32_t, std::uint64_t>> formats; std::optional<dev_t> main_device; };
+struct DmabufState {
+  std::vector<std::pair<std::uint32_t, std::uint64_t>> formats;
+  std::optional<dev_t> main_device;
+  // Also importable: layouts the compositor renders captures into, not advertised for surfaces.
+  std::vector<std::pair<std::uint32_t, std::uint64_t>> capture_formats;
+};
 std::shared_ptr<SyncDevice> open_sync_device(dev_t device);
 using Rect = layout::CanvasRect;
 struct RegionState { std::vector<Rect> rects; };

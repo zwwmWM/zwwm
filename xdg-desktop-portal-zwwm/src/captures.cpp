@@ -20,7 +20,9 @@ void Captures::finish(std::uint64_t id, std::optional<CaptureFrame> frame) {
       const auto again = pending_.find(id);
       if (again == pending_.end()) return;
       again->second.timer = 0;
-      if (!client_.request_toplevel(id, again->second.toplevel, again->second.cursor)) finish(id, std::nullopt);
+      const auto& target = again->second.target;
+      if (!client_.request_toplevel(id, again->second.toplevel, again->second.cursor, target ? &*target : nullptr))
+        finish(id, std::nullopt);
     });
     return;
   }
@@ -29,18 +31,18 @@ void Captures::finish(std::uint64_t id, std::optional<CaptureFrame> frame) {
   if (done) done(std::move(frame));
 }
 
-std::uint64_t Captures::output(std::uint64_t output, bool cursor, Done done) {
+std::uint64_t Captures::output(std::uint64_t output, bool cursor, Done done, std::optional<DmabufTarget> target) {
   const std::uint64_t id = next_++;
   pending_.emplace(id, Pending{.done = std::move(done)});
-  if (client_.request_output(id, output, cursor)) return id;
+  if (client_.request_output(id, output, cursor, target ? &*target : nullptr)) return id;
   pending_.erase(id);
   return 0;
 }
 
-std::uint64_t Captures::toplevel(std::uint64_t toplevel, bool cursor, Done done) {
+std::uint64_t Captures::toplevel(std::uint64_t toplevel, bool cursor, Done done, std::optional<DmabufTarget> target) {
   const std::uint64_t id = next_++;
-  pending_.emplace(id, Pending{.done = std::move(done), .toplevel = toplevel, .cursor = cursor});
-  if (client_.request_toplevel(id, toplevel, cursor)) return id;
+  pending_.emplace(id, Pending{.done = std::move(done), .toplevel = toplevel, .cursor = cursor, .target = target});
+  if (client_.request_toplevel(id, toplevel, cursor, target ? &*target : nullptr)) return id;
   pending_.erase(id);
   return 0;
 }
@@ -72,7 +74,9 @@ void Captures::freeze(std::function<void(std::optional<std::vector<zwui::ScreenF
   for (std::size_t index = 0; index < monitors.size(); ++index) {
     const MonitorSource monitor = monitors[index];
     const auto arrived = [state, index, monitor](std::optional<CaptureFrame> frame) {
-      if (frame) state->frames[index] = {monitor.name, zwui::upright(to_bitmap(*frame), monitor.transform)};
+      if (frame)
+        state->frames[index] = {monitor.name, zwui::upright(to_bitmap(*frame), monitor.transform),
+                                zwui::upright(to_hdr_bitmap(*frame), monitor.transform)};
       else state->failed = true;
       if (--state->waiting != 0) return;
       if (state->failed) state->done(std::nullopt);
@@ -91,17 +95,14 @@ std::vector<zwui::WindowBox> Captures::windows() const {
 }
 
 vw::Bitmap to_bitmap(const CaptureFrame& frame) {
+  if (frame.hdr && frame.ten_bit)
+    return zwui::from_pq_xbgr2101010(frame.xrgb.data(), frame.width, frame.height, frame.width * 4U,
+                                     frame.reference_luminance);
   if (frame.ten_bit) return zwui::from_xbgr2101010(frame.xrgb.data(), frame.width, frame.height, frame.width * 4U, false);
   return zwui::from_xrgb(frame.xrgb.data(), frame.width, frame.height, frame.width * 4U, false);
 }
 
-std::vector<std::uint32_t> to_xrgb8888(const CaptureFrame& frame) {
-  if (!frame.ten_bit) return frame.xrgb;
-  std::vector<std::uint32_t> pixels(frame.xrgb.size());
-  for (std::size_t index = 0; index < pixels.size(); ++index) {
-    const std::uint32_t word = frame.xrgb[index];
-    const auto eight = [word](unsigned shift) { return (((word >> shift) & 0x3ffU) * 255U + 511U) / 1023U; };
-    pixels[index] = 0xff000000U | (eight(0) << 16U) | (eight(10) << 8U) | eight(20);
-  }
-  return pixels;
+vw::Bitmap to_hdr_bitmap(const CaptureFrame& frame) {
+  if (!frame.hdr || !frame.ten_bit) return {};
+  return zwui::from_xbgr2101010(frame.xrgb.data(), frame.width, frame.height, frame.width * 4U, false);
 }

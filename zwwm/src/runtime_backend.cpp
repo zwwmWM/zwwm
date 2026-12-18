@@ -728,6 +728,11 @@ struct RuntimeBackend::DrmDevice {
   // Windows on hidden tags, kept only for toplevel capture.
   std::vector<DrmOutput::ShmTexture> capture_surfaces;
   std::unordered_map<std::uint64_t, DmabufTexture> dmabuf_textures;
+  // Imported capture destinations, by wl_buffer key.
+  std::vector<std::pair<std::uint64_t, renderer::TextureRef>> capture_targets;
+  // What captures on this device render into; see describe_capture.
+  std::optional<dev_t> capture_device;
+  std::vector<std::pair<std::uint32_t, std::uint64_t>> capture_formats;
   std::vector<std::unique_ptr<DrmOutput>> outputs;
   std::vector<std::unique_ptr<DrmOutput>> retired_outputs;
   // A config change waits for in-flight flips so the output is never briefly unpublished.
@@ -1043,6 +1048,10 @@ void RuntimeBackend::update_cursor(DrmOutput& card) {
   }
 }
 
+namespace {
+std::optional<renderer::ColorTransform> capture_encoding(const OutputCapture& capture, std::uint32_t format);
+}  // namespace
+
 bool RuntimeBackend::capture_output(OutputCapture& capture, bool overlay_cursor) {
   // Direct scanout bypasses the capture texture, so capturing switches back to composition.
   last_capture_ms_ = monotonic_ms();
@@ -1061,18 +1070,17 @@ bool RuntimeBackend::capture_output(OutputCapture& capture, bool overlay_cursor)
   capture.width = static_cast<std::uint32_t>(selected->mode.hdisplay);
   capture.height = static_cast<std::uint32_t>(selected->mode.vdisplay);
   capture.ten_bit = selected->capture_ten_bit;
+  capture.hdr = selected->capture_hdr;
+  capture.reference_luminance = selected->hdr.sdr_white;
+  capture.maximum_luminance = selected->hdr.maximum_luminance;
+  describe_capture(*selected->device, capture);
+  if (capture.probe) return true;
   renderer::TextureRef capture_texture = selected->capture_texture;
   const bool cursor = overlay_cursor && cursor_visible_;
-  if (cursor || selected->capture_hdr) {
-    if (cursor && selected->cursor_texture == nullptr) return false;
-    auto& composed = selected->capture_cursor_texture;
-    if (composed == nullptr || composed->width() != capture.width || composed->height() != capture.height ||
-        renderer::VulkanRenderer::format_of(composed) != (capture.ten_bit ? renderer::TargetFormat::ten_bit :
-                                                                            renderer::TargetFormat::standard))
-      composed = renderer.create_target({capture.width, capture.height}, capture.ten_bit);
-    if (composed == nullptr) return false;
-    renderer::FramePlan cursor_frame;
-    if (cursor) cursor_frame.draws.push_back({std::numeric_limits<std::uint64_t>::max(),
+  if (cursor && selected->cursor_texture == nullptr) return false;
+  renderer::FramePlan cursor_frame;
+  if (cursor) {
+    cursor_frame.draws.push_back({std::numeric_limits<std::uint64_t>::max(),
                                   {{static_cast<std::int32_t>(std::lround(cursor_x_)) - selected->cursor_hotspot_x,
                                     static_cast<std::int32_t>(std::lround(cursor_y_)) - selected->cursor_hotspot_y},
                                    {static_cast<std::uint32_t>(selected->cursor_width),
@@ -1081,8 +1089,23 @@ bool RuntimeBackend::capture_output(OutputCapture& capture, bool overlay_cursor)
     transform_frame(cursor_frame, config_->output_for(selected->output.connector),
                     {capture.width, capture.height},
                     {selected->output.logical_x, selected->output.logical_y});
-    if (!renderer.begin() || !renderer.copy(selected->capture_texture, composed) ||
-        (cursor && !renderer.render(cursor_frame, composed)) || !renderer.submit()) {
+  }
+  if (capture.target.dmabuf != nullptr)
+    return render_capture_target(*selected->device, capture, &capture_texture, cursor ? &cursor_frame : nullptr);
+  if (cursor || selected->capture_hdr) {
+    auto& composed = selected->capture_cursor_texture;
+    if (composed == nullptr || composed->width() != capture.width || composed->height() != capture.height ||
+        renderer::VulkanRenderer::format_of(composed) != (capture.ten_bit ? renderer::TargetFormat::ten_bit :
+                                                                            renderer::TargetFormat::standard))
+      composed = renderer.create_target({capture.width, capture.height}, capture.ten_bit);
+    if (composed == nullptr) return false;
+    // An HDR output reads back as PQ for clients that take its signal, tone-mapped SDR otherwise.
+    const auto encoding = capture_encoding(capture, capture.hdr_signal && capture.ten_bit ? DRM_FORMAT_XBGR2101010
+                                                                                           : DRM_FORMAT_XRGB8888);
+    renderer::FramePlan encoded_cursor = cursor_frame;
+    for (auto& draw : encoded_cursor.draws) if (!draw.color_transform) draw.color_transform = encoding;
+    if (!renderer.begin() || !renderer.copy(selected->capture_texture, composed, encoding) ||
+        (cursor && !renderer.render(encoded_cursor, composed)) || !renderer.submit()) {
       if (renderer.recording()) (void)renderer.submit();
       return false;
     }
@@ -1179,6 +1202,9 @@ bool RuntimeBackend::capture_toplevel(std::uint64_t id, OutputCapture& capture, 
   capture.output = selected->output.id;
   capture.width = static_cast<std::uint32_t>(root_surface->width);
   capture.height = static_cast<std::uint32_t>(root_surface->height);
+  capture.ten_bit = selected->capture_ten_bit;
+  describe_capture(*selected->device, capture);
+  if (capture.probe) return true;
   renderer::FramePlan frame;
   for (const auto& surface : *surfaces) {
     if (surface.root_id != id || surface.removed || surface.popup || surface.texture == nullptr ||
@@ -1206,8 +1232,9 @@ bool RuntimeBackend::capture_toplevel(std::uint64_t id, OutputCapture& capture, 
                            1.0F, {1.0F, 1.0F, 1.0F, 1.0F}, selected->cursor_texture});
   }
   // Composed at the output's precision, so 10-bit clients keep their depth.
+  if (frame.draws.empty()) { capture = {}; return false; }
+  if (capture.target.dmabuf != nullptr) return render_capture_target(*selected->device, capture, nullptr, &frame);
   auto& renderer = *selected->device->renderer;
-  capture.ten_bit = selected->capture_ten_bit;
   const auto target = frame.draws.empty() ? nullptr : renderer.create_target({capture.width, capture.height}, capture.ten_bit);
   if (target == nullptr || !renderer.render(frame, target, std::array<float, 4>{0.0F, 0.0F, 0.0F, 1.0F}) ||
       !renderer.read_pixels(target, &capture.pixels)) {
@@ -1218,30 +1245,135 @@ bool RuntimeBackend::capture_toplevel(std::uint64_t id, OutputCapture& capture, 
   for (auto& pixel : capture.pixels) pixel |= opaque;
   return true;
 }
+void RuntimeBackend::set_capture_target_probe(std::function<bool(std::uint64_t)> alive) {
+  capture_target_alive_ = std::move(alive);
+}
+
+// Renders the frame on the GPU straight into the client's DMA-BUF: no readback, no CPU copy.
+bool RuntimeBackend::render_capture_target(DrmDevice& device, OutputCapture& capture, const renderer::TextureRef* source,
+                                           const renderer::FramePlan* overlay) {
+  const auto& dmabuf = *capture.target.dmabuf;
+  const std::uint32_t x = capture.target.x, y = capture.target.y;
+  if (device.renderer == nullptr || dmabuf.width == 0 || dmabuf.height == 0 || x > capture.width ||
+      y > capture.height || dmabuf.width > capture.width - x || dmabuf.height > capture.height - y)
+    return false;
+  auto& targets = device.capture_targets;
+  if (capture_target_alive_)
+    std::erase_if(targets, [this](const auto& entry) { return !capture_target_alive_(entry.first); });
+  auto found = std::find_if(targets.begin(), targets.end(),
+                            [&](const auto& entry) { return entry.first == capture.target.key; });
+  if (found == targets.end()) {
+    auto image = device.renderer->import_dmabuf_target(dmabuf);
+    if (image == nullptr) {
+      std::fprintf(stderr, "zwwm: capture DMA-BUF import failed: %s\n", device.renderer->last_error().c_str());
+      return false;
+    }
+    if (targets.size() >= 16) targets.erase(targets.begin());
+    found = targets.emplace(targets.end(), capture.target.key, std::move(image));
+  }
+  const auto image = found->second;
+  auto& renderer = *device.renderer;
+  const bool whole = x == 0 && y == 0 && dmabuf.width == capture.width && dmabuf.height == capture.height;
+  const auto encoding = capture_encoding(capture, dmabuf.format);
+  const auto shifted = [x, y, &encoding](renderer::FramePlan plan) {
+    for (auto& draw : plan.draws) {
+      draw.bounds.origin.x -= static_cast<std::int32_t>(x);
+      draw.bounds.origin.y -= static_cast<std::int32_t>(y);
+      if (!draw.color_transform) draw.color_transform = encoding;
+    }
+    return plan;
+  };
+  bool rendered = renderer.begin();
+  if (rendered && source != nullptr && whole) {
+    rendered = renderer.copy(*source, image, encoding);
+  } else if (rendered && source != nullptr) {
+    renderer::FramePlan crop;
+    renderer::DrawCall draw{std::numeric_limits<std::uint64_t>::max() - 1,
+                            {{-static_cast<std::int32_t>(x), -static_cast<std::int32_t>(y)}, {capture.width, capture.height}},
+                            1.0F, {1.0F, 1.0F, 1.0F, 1.0F}, *source};
+    draw.opaque = true;
+    draw.color_transform = encoding;
+    crop.draws.push_back(draw);
+    rendered = renderer.render(crop, image, std::array<float, 4>{0.0F, 0.0F, 0.0F, 1.0F});
+  }
+  if (rendered && overlay != nullptr)
+    rendered = source != nullptr ? renderer.render(shifted(*overlay), image)
+                                 : renderer.render(shifted(*overlay), image, std::array<float, 4>{0.0F, 0.0F, 0.0F, 1.0F});
+  if (renderer.recording() && !renderer.submit()) rendered = false;
+  if (!rendered) std::fprintf(stderr, "zwwm: capture into DMA-BUF failed: %s\n", renderer.last_error().c_str());
+  return rendered;
+}
+
 bool RuntimeBackend::supports_embedded_cursor() const {
   // Capability is known before asynchronous DRM output setup completes.
   return true;
 }
+namespace {
+
+// The render node clients allocate for, or the primary node without one.
+std::optional<dev_t> render_device(int fd) {
+  std::optional<dev_t> result;
+  drmDevicePtr drm_device = nullptr;
+  const bool got_device = drmGetDevice2(fd, 0, &drm_device) == 0 && drm_device != nullptr;
+  const bool has_render_node = got_device && (drm_device->available_nodes & (1 << DRM_NODE_RENDER)) != 0 &&
+                               drm_device->nodes[DRM_NODE_RENDER] != nullptr;
+  struct stat status {};
+  if (has_render_node) {
+    if (stat(drm_device->nodes[DRM_NODE_RENDER], &status) == 0) result = status.st_rdev;
+  } else if (fstat(fd, &status) == 0) {
+    result = status.st_rdev;
+  }
+  if (drm_device != nullptr) drmFreeDevice(&drm_device);
+  return result;
+}
+
+constexpr std::array<std::uint32_t, 3> kCaptureFormats{DRM_FORMAT_ABGR16161616F, DRM_FORMAT_XBGR2101010,
+                                                       DRM_FORMAT_XRGB8888};
+
+// The signal each capture format carries: see zwwm_screencopy_frame_v1.linux_dmabuf.
+std::optional<renderer::ColorTransform> capture_encoding(const OutputCapture& capture, std::uint32_t format) {
+  if (format == DRM_FORMAT_ABGR16161616F || format == DRM_FORMAT_XBGR16161616F) {
+    renderer::ColorTransform linear;
+    linear.output = renderer::TransferFunction::linear;
+    return linear;
+  }
+  if (!capture.hdr) return std::nullopt;
+  if (format == DRM_FORMAT_XBGR2101010 || format == DRM_FORMAT_ABGR2101010)
+    return renderer::output_encoding(capture.reference_luminance, capture.maximum_luminance);
+  renderer::ColorTransform tone_mapped;
+  tone_mapped.peak = 1.0F;
+  return tone_mapped;
+}
+
+}  // namespace
+
+void RuntimeBackend::describe_capture(DrmDevice& device, OutputCapture& capture) {
+  if (device.capture_formats.empty() && device.renderer != nullptr) {
+    device.capture_device = render_device(device.fd);
+    for (const std::uint32_t format : kCaptureFormats)
+      for (const std::uint64_t modifier : device.renderer->render_dmabuf_modifiers(format))
+        device.capture_formats.emplace_back(format, modifier);
+  }
+  capture.device = device.capture_device;
+  capture.dmabuf_formats = device.capture_formats;
+}
+
 void RuntimeBackend::publish_dmabuf_importer() {
   if (dmabuf_target_ == nullptr) return;
+  // Capture destinations are imported by the GPU that renders into them, whatever it samples.
+  std::vector<std::pair<std::uint32_t, std::uint64_t>> capture_formats;
+  for (const auto& device : devices_)
+    if (device->renderer != nullptr)
+      for (const std::uint32_t format : kCaptureFormats)
+        for (const std::uint64_t modifier : device->renderer->render_dmabuf_modifiers(format))
+          capture_formats.emplace_back(format, modifier);
+  dmabuf_target_->set_capture_dmabuf_formats(std::move(capture_formats));
   std::vector<DrmDevice*> candidates;
   for (const auto& device : devices_)
     if (device->renderer != nullptr && !device->renderer->dmabuf_formats().empty()) candidates.push_back(device.get());
   std::sort(candidates.begin(), candidates.end(), [](const auto* left, const auto* right) { return left->path < right->path; });
   for (auto* device : candidates) {
-    std::optional<dev_t> main_device;
-    drmDevicePtr drm_device = nullptr;
-    const bool got_device = drmGetDevice2(device->fd, 0, &drm_device) == 0 && drm_device != nullptr;
-    const bool has_render_node = got_device && (drm_device->available_nodes & (1 << DRM_NODE_RENDER)) != 0 &&
-                                 drm_device->nodes[DRM_NODE_RENDER] != nullptr;
-    struct stat status {};
-    if (has_render_node) {
-      if (stat(drm_device->nodes[DRM_NODE_RENDER], &status) == 0) main_device = status.st_rdev;
-    } else if (fstat(device->fd, &status) == 0) {
-      main_device = status.st_rdev;
-    }
-    if (drm_device != nullptr) drmFreeDevice(&drm_device);
-    dmabuf_target_->set_dmabuf_feedback(device->renderer->dmabuf_formats(), main_device);
+    dmabuf_target_->set_dmabuf_feedback(device->renderer->dmabuf_formats(), render_device(device->fd));
     return;
   }
   dmabuf_target_->set_dmabuf_feedback({}, std::nullopt);

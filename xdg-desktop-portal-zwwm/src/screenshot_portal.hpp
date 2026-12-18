@@ -9,6 +9,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 
 class Captures;
@@ -34,6 +35,8 @@ class ScreenshotPortal {
     std::uint64_t dialog = 0;
     bool selecting = false;
     vw::Bitmap image;
+    // image as captured from an HDR output, PQ BT.2020; PNGs keep it.
+    vw::Bitmap hdr_image;
   };
 
   int handle(sd_bus_message* message, bool color);
@@ -42,6 +45,7 @@ class ScreenshotPortal {
   void confirm(std::uint64_t id);
   void save_as(std::uint64_t id);
   void share(std::uint64_t id);
+  static std::string encoded(const Pending& pending, std::string_view extension);
   void complete(std::uint64_t id, std::uint32_t response, const dbus::Results& results = {});
   Pending* find(std::uint64_t id);
 

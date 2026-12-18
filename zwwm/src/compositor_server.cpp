@@ -4073,6 +4073,14 @@ bool CompositorServer::copy_capture_buffer(zwayland::server::Resource* resource,
   return copy_shm_capture_buffer(resource, capture, source_x, source_y, width, height);
 }
 
+std::optional<CaptureTarget> CompositorServer::capture_dmabuf(zwayland::server::Resource* resource) const {
+  auto* buffer = resource == nullptr ? nullptr : resource->data<Buffer>();
+  if (buffer == nullptr || !buffer->dmabuf) return std::nullopt;
+  return CaptureTarget{&*buffer->dmabuf, buffer->id};
+}
+
+bool CompositorServer::capture_buffer_alive(std::uint64_t key) const { return buffer_by_id(key) != nullptr; }
+
 bool CompositorServer::map_capture_region(const OutputCapture& capture, std::int32_t x, std::int32_t y,
                                           std::int32_t width, std::int32_t height,
                                           std::uint32_t* capture_x, std::uint32_t* capture_y,
@@ -4685,13 +4693,19 @@ bool CompositorServer::dispatch_action(const std::string& action, const std::str
   }
   return true;
 }
+void CompositorServer::set_capture_dmabuf_formats(std::vector<std::pair<std::uint32_t, std::uint64_t>> formats) {
+  std::sort(formats.begin(), formats.end());
+  formats.erase(std::unique(formats.begin(), formats.end()), formats.end());
+  impl_->dmabuf_state.capture_formats = std::move(formats);
+}
+
 void CompositorServer::set_dmabuf_feedback(std::vector<std::pair<std::uint32_t, std::uint64_t>> formats,
                                            std::optional<dev_t> main_device) {
   std::sort(formats.begin(), formats.end());
   formats.erase(std::unique(formats.begin(), formats.end()), formats.end());
   if (formats.size() > std::numeric_limits<std::uint16_t>::max())
     formats.resize(std::numeric_limits<std::uint16_t>::max());
-  impl_->dmabuf_state = {std::move(formats), main_device};
+  impl_->dmabuf_state = {std::move(formats), main_device, std::move(impl_->dmabuf_state.capture_formats)};
   if (impl_->dmabuf == 0 && !impl_->dmabuf_state.formats.empty()) {
     const auto version = impl_->dmabuf_state.main_device.has_value() ? 4U : 3U;
     impl_->dmabuf = impl_->seat_state.display->add_global(

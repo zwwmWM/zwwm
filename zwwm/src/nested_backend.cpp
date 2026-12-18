@@ -474,9 +474,10 @@ void NestedBackend::set_cursor_position(std::int32_t x, std::int32_t y) {
 
 bool NestedBackend::capture_output(OutputCapture& capture, bool overlay_cursor) {
   const std::size_t pixels = static_cast<std::size_t>(physical_width_) * physical_height_;
-  if (!capture_ready_ || capture_pixels_.size() != pixels) return false;
+  if (!capture_ready_ || capture_pixels_.size() != pixels || capture.target.dmabuf != nullptr) return false;
   capture.width = physical_width_;
   capture.height = physical_height_;
+  if (capture.probe) return true;
   capture.pixels = capture_pixels_;
   if (overlay_cursor) {
     const auto found = embedded_cursors.find(this);
@@ -557,6 +558,7 @@ void NestedBackend::store_capture_window(const ShmBufferView& buffer) {
 
 bool NestedBackend::capture_toplevel(std::uint64_t id, OutputCapture& capture, bool overlay_cursor) {
   capture_requests_[id] = monotonic_ms();
+  if (capture.target.dmabuf != nullptr) return false;
   const auto is_root = [id](const Window& window) {
     return window.id == id && window.root_id == id && window.toplevel && !window.removed &&
            window.content_ready && window.width > 0 && window.height > 0;
@@ -572,6 +574,7 @@ bool NestedBackend::capture_toplevel(std::uint64_t id, OutputCapture& capture, b
   }
   capture.width = static_cast<std::uint32_t>(root->width);
   capture.height = static_cast<std::uint32_t>(root->height);
+  if (capture.probe) return true;
   bool captured = false;
   if (renderer_ != nullptr && root->texture != nullptr) {
     renderer::FramePlan frame;

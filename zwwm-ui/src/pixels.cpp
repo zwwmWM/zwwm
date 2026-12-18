@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -86,6 +87,59 @@ vw::Bitmap from_xbgr2101010(const void* data, std::uint32_t width, std::uint32_t
       std::memcpy(&word, source + static_cast<std::size_t>(x) * 4U, sizeof(word));
       target[x] = widen(word & 0x3ffU) | (widen((word >> 10U) & 0x3ffU) << 16U) |
                   (widen((word >> 20U) & 0x3ffU) << 32U) | (0xffffULL << 48U);
+    }
+  }
+  return make_deep_bitmap(width, height, std::move(pixels));
+}
+
+PqToSdr::PqToSdr(double reference_luminance) {
+  const double reference = std::max(reference_luminance, 1.0);
+  for (std::size_t code = 0; code < linear_.size(); ++code) {
+    const double power = std::pow(static_cast<double>(code) / 1023.0, 1.0 / 78.84375);
+    const double nits = 10000.0 * std::pow(std::max(power - 0.8359375, 0.0) / (18.8515625 - 18.6875 * power), 1.0 / 0.1593017578125);
+    linear_[code] = static_cast<float>(nits / reference);
+  }
+  for (std::size_t index = 0; index < encode_.size(); ++index) {
+    const double value = static_cast<double>(index) / (encode_.size() - 1);
+    const double encoded = value <= 0.0031308 ? value * 12.92 : 1.055 * std::pow(value, 1.0 / 2.4) - 0.055;
+    encode_[index] = static_cast<std::uint16_t>(std::lround(std::clamp(encoded, 0.0, 1.0) * 65535.0));
+  }
+}
+
+std::array<std::uint16_t, 3> PqToSdr::rgb16(std::uint32_t word) const {
+  constexpr std::array<std::array<float, 3>, 3> matrix{{{1.6604910F, -0.5876411F, -0.0728499F},
+                                                       {-0.1245505F, 1.1328999F, -0.0083494F},
+                                                       {-0.0181508F, -0.1005789F, 1.1187297F}}};
+  const std::array<float, 3> wide{linear_[word & 0x3ffU], linear_[(word >> 10U) & 0x3ffU],
+                                  linear_[(word >> 20U) & 0x3ffU]};
+  std::array<float, 3> rgb{};
+  for (std::size_t row = 0; row < 3; ++row)
+    rgb[row] = std::max(0.0F, matrix[row][0] * wide[0] + matrix[row][1] * wide[1] + matrix[row][2] * wide[2]);
+  // The compositor's shoulder at peak 1: values above 0.75 roll off towards white.
+  const float maximum = std::max({rgb[0], rgb[1], rgb[2]});
+  constexpr float knee = 0.75F, range = 0.25F;
+  const float scale = maximum <= knee ? 1.0F : (knee + range * (1.0F - std::exp(-(maximum - knee) / range))) / maximum;
+  const auto last = static_cast<float>(encode_.size() - 1);
+  std::array<std::uint16_t, 3> result{};
+  for (std::size_t channel = 0; channel < 3; ++channel)
+    result[channel] = encode_[static_cast<std::size_t>(std::lround(std::clamp(rgb[channel] * scale, 0.0F, 1.0F) * last))];
+  return result;
+}
+
+vw::Bitmap from_pq_xbgr2101010(const void* data, std::uint32_t width, std::uint32_t height, std::uint32_t stride,
+                               double reference_luminance) {
+  const PqToSdr mapper(reference_luminance);
+  std::vector<std::uint64_t> pixels(static_cast<std::size_t>(width) * height);
+  const auto* bytes = static_cast<const unsigned char*>(data);
+  for (std::uint32_t y = 0; y < height; ++y) {
+    const unsigned char* source = bytes + static_cast<std::size_t>(y) * stride;
+    std::uint64_t* target = pixels.data() + static_cast<std::size_t>(y) * width;
+    for (std::uint32_t x = 0; x < width; ++x) {
+      std::uint32_t word;
+      std::memcpy(&word, source + static_cast<std::size_t>(x) * 4U, sizeof(word));
+      const auto rgb = mapper.rgb16(word);
+      target[x] = rgb[0] | (static_cast<std::uint64_t>(rgb[1]) << 16U) | (static_cast<std::uint64_t>(rgb[2]) << 32U) |
+                  (0xffffULL << 48U);
     }
   }
   return make_deep_bitmap(width, height, std::move(pixels));

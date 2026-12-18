@@ -22,10 +22,13 @@ class PortalCapture {
   using Output = std::function<zwayland::server::Resource*(zwayland::server::Client*, OutputId)>;
   using ResolveOutput = std::function<std::optional<OutputInfo>(zwayland::server::Resource*)>;
   using PortalClient = std::function<void(zwayland::server::Client*)>;
+  // The DMA-BUF behind a wl_buffer; left empty where the backend cannot render captures into one.
+  using Dmabuf = std::function<std::optional<CaptureTarget>(zwayland::server::Resource*)>;
 
   PortalCapture(zwayland::server::Display* display, zwayland::server::EventLoop* event_loop, Capture capture, Copy copy,
                  MapRegion map_region, Toplevels toplevels, Output output,
-                 ResolveOutput resolve_output, bool embedded_cursor, PortalClient portal_client = {});
+                 ResolveOutput resolve_output, bool embedded_cursor, PortalClient portal_client = {},
+                 Dmabuf dmabuf = {});
   ~PortalCapture();
   PortalCapture(const PortalCapture&) = delete;
   PortalCapture& operator=(const PortalCapture&) = delete;

@@ -1,5 +1,7 @@
 #include "screenshot_portal.hpp"
 
+#include <cctype>
+
 #include "captures.hpp"
 #include "dialogs.hpp"
 #include "loop.hpp"
@@ -104,7 +106,9 @@ void ScreenshotPortal::begin(dbus::Call call, const std::string& handle, std::st
       current->capture = 0;
       if (!frame) return complete(id, 2);
       const MonitorSource* monitor = captures_.client().monitor(0);
-      current->image = zwui::upright(to_bitmap(*frame), monitor == nullptr ? 0 : monitor->transform);
+      const int transform = monitor == nullptr ? 0 : monitor->transform;
+      current->image = zwui::upright(to_bitmap(*frame), transform);
+      current->hdr_image = zwui::upright(to_hdr_bitmap(*frame), transform);
       share(id);
     });
     if (request.capture == 0) complete(id, 2);
@@ -146,11 +150,15 @@ void ScreenshotPortal::selected(std::uint64_t id, std::optional<zwui::SelectionR
     case zwui::SelectMode::window:
       // The frozen screen stands in if the window cannot be captured.
       current->image = std::move(result->pixels);
+      current->hdr_image = std::move(result->hdr_pixels);
       current->capture = captures_.toplevel(result->window, false, [this, id](std::optional<CaptureFrame> frame) {
         Pending* waiting = find(id);
         if (waiting == nullptr) return;
         waiting->capture = 0;
-        if (frame) waiting->image = to_bitmap(*frame);
+        if (frame) {
+          waiting->image = to_bitmap(*frame);
+          waiting->hdr_image = to_hdr_bitmap(*frame);
+        }
         if (waiting->image.empty()) return complete(id, 2);
         confirm(id);
       });
@@ -163,6 +171,7 @@ void ScreenshotPortal::selected(std::uint64_t id, std::optional<zwui::SelectionR
     case zwui::SelectMode::output:
       if (result->pixels.empty()) return complete(id, 2);
       current->image = std::move(result->pixels);
+      current->hdr_image = std::move(result->hdr_pixels);
       return confirm(id);
   }
 }
@@ -196,10 +205,19 @@ void ScreenshotPortal::confirm(std::uint64_t id) {
   });
 }
 
+// PNG keeps an HDR capture as PQ BT.2020; other formats get the SDR image.
+std::string ScreenshotPortal::encoded(const Pending& pending, std::string_view extension) {
+  const bool png = extension.size() == 3 && std::tolower(static_cast<unsigned char>(extension[0])) == 'p' &&
+                   std::tolower(static_cast<unsigned char>(extension[1])) == 'n' &&
+                   std::tolower(static_cast<unsigned char>(extension[2])) == 'g';
+  if (!pending.hdr_image.empty() && png) return zwui::encode_png(pending.hdr_image, true);
+  return zwui::encode(pending.image, extension);
+}
+
 void ScreenshotPortal::share(std::uint64_t id) {
   Pending* current = find(id);
   if (current == nullptr) return;
-  const std::filesystem::path path = write_temporary(zwui::encode(current->image, "png"), "png");
+  const std::filesystem::path path = write_temporary(encoded(*current, "png"), "png");
   if (path.empty()) return complete(id, 2);
   complete(id, 0, {{"uri", dbus::string_value(file_uri(path))}});
 }
@@ -223,7 +241,7 @@ void ScreenshotPortal::save_as(std::uint64_t id) {
       extension = filters[result->filter.value_or(0) % filters.size()].globs.front().substr(2);
       path += "." + extension;
     }
-    if (!zwui::write_private(path, zwui::encode(saving->image, extension))) return complete(id, 2);
+    if (!zwui::write_private(path, encoded(*saving, extension))) return complete(id, 2);
     complete(id, 0, {{"uri", dbus::string_value(file_uri(path))}});
   });
   current->dialog = dialogs_.show([browser](vw::Ui& ui) { browser->build(ui); });

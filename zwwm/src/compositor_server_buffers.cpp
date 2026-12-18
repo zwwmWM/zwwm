@@ -163,7 +163,8 @@ void params_destroyed(zwayland::server::Resource* resource) {
 }
 
 bool advertised(const DmabufState& state, std::uint32_t format, std::uint64_t modifier) {
-  return std::ranges::contains(state.formats, std::pair{format, modifier});
+  return std::ranges::contains(state.formats, std::pair{format, modifier}) ||
+         std::ranges::contains(state.capture_formats, std::pair{format, modifier});
 }
 
 void params_add(zwayland::server::Client*, zwayland::server::Resource* resource, std::int32_t fd, std::uint32_t index,
