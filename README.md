@@ -79,9 +79,6 @@ cmake --build build -j2
 sudo "$(command -v cmake)" --install build
 ```
 
-Add `-DZWWM_GIT_VERSION=ON` to identify a build from git by its commit:
-`zwwm --version` then prints `zwwm git-rolling-<commit>`.
-
 ### Meson
 
 ```sh
@@ -90,6 +87,10 @@ CC=clang CXX=clang++ meson setup build-meson --buildtype=release --prefix=/usr -
 meson compile -C build-meson -j2
 sudo meson install -C build-meson
 ```
+
+Both build systems name the version themselves: a git checkout that is not on
+the release tag in `.version` builds as `git-rolling-<commit>`, which
+`zwwm --version` prints; release tags and sources without git use `.version`.
 
 Turn off `XWAYLAND_ENABLE` / `-Dxwayland` to build without Xwayland.
 
