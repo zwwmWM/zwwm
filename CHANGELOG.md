@@ -2,6 +2,52 @@
 
 All notable changes to zwwm are documented here.
 
+## 1.3.0 - 2026-12-18
+
+### Highlights
+
+- Zero-copy screencasting: zwwm renders each frame on the GPU straight into
+  the PipeWire DMA-BUF, with no readback or CPU copy. Modifiers are
+  negotiated, multi-plane buffers work, and buffers are allocated on the GPU
+  that renders the capture, following a window to another GPU's output.
+- 10-bit and HDR outputs stream at depth: `RGBA_F16` (linear light),
+  `xBGR_210LE` (PQ BT.2020 on HDR outputs) and `BGRx` (tone-mapped on HDR
+  outputs), each labelled with its transfer function and primaries; HDR
+  toggles renegotiate the stream.
+- HDR screenshots: 16-bit PNGs of HDR outputs keep PQ BT.2020 and carry a
+  `cICP` chunk; the selection overlay, colour picker, BMP and PPM get a
+  tone-mapped SDR image. wlr-screencopy clients get tone-mapped SDR instead of
+  clipped highlights.
+- HDR works with the wp colour-management protocol; HDR direct scanout through
+  plane colour pipelines.
+- NVIDIA support and more flexible output configuration.
+
+### Protocols
+
+- `zwwm-screencopy-view-unstable-v1` version 2: frames announce DMA-BUF
+  formats, modifiers, the rendering device and HDR luminances, and accept
+  linux-dmabuf buffers. `ext-zwwm-toplevels-unstable-v1` version 2 brings the
+  same to window captures.
+- wlr-screencopy v3 frames offer a DMA-BUF in the output's own format.
+- New `zwwm-tearing-control-v1`.
+
+### Portal
+
+- Screencast never falls back to a CPU copy into DMA-BUFs: a frame zwwm cannot
+  render into the buffer is dropped and the reason printed. Shared-memory
+  formats (`BGRx`, `ARGB64`) stay for consumers without DMA-BUF support.
+- New icons.
+
+### Compositor
+
+- New animation model.
+- Fixed pointer constraints for Xwayland, window screenshots not reaching the
+  clipboard, and zwwm losing track of its own GPU; multi-output fixes.
+
+### Packaging
+
+- Debian images install ca-certificates.
+
 ## 1.2.0 - 2026-12-10
 
 ### Highlights
