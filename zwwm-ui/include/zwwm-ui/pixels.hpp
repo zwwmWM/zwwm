@@ -31,6 +31,20 @@ vw::Bitmap from_xrgb(const void* data, std::uint32_t width, std::uint32_t height
 // XBGR2101010 rows into a sixteen-bit bitmap.
 vw::Bitmap from_xbgr2101010(const void* data, std::uint32_t width, std::uint32_t height, std::uint32_t stride,
                             bool y_invert);
+// Tone-maps PQ BT.2020 to SDR sRGB BT.709, as zwwm does for 8-bit captures of HDR outputs.
+class PqToSdr {
+ public:
+  explicit PqToSdr(double reference_luminance);
+  // red, green, blue at sixteen bits, from an XBGR2101010 PQ word
+  std::array<std::uint16_t, 3> rgb16(std::uint32_t word) const;
+
+ private:
+  std::array<float, 1024> linear_{};
+  std::array<std::uint16_t, 4096> encode_{};
+};
+// XBGR2101010 PQ rows into a sixteen-bit SDR bitmap, for display and SDR formats.
+vw::Bitmap from_pq_xbgr2101010(const void* data, std::uint32_t width, std::uint32_t height, std::uint32_t stride,
+                               double reference_luminance);
 vw::Bitmap crop(const vw::Bitmap& bitmap, Rect area);
 // Turns a capture in wl_output buffer orientation upright; flipped transforms count as unflipped.
 vw::Bitmap upright(const vw::Bitmap& bitmap, int wl_transform);
@@ -43,7 +57,8 @@ std::uint32_t rgba8_at(const vw::Bitmap& bitmap, std::uint32_t x, std::uint32_t 
 // (eight). Empty on failure.
 std::string encode(const vw::Bitmap& bitmap, std::string_view extension);
 // PNG: RGB or RGBA, eight or sixteen bits a channel to match the bitmap (png.cpp).
-std::string encode_png(const vw::Bitmap& bitmap);
+// pq tags the samples as PQ BT.2020 (cICP), for HDR captures.
+std::string encode_png(const vw::Bitmap& bitmap, bool pq = false);
 bool supported_extension(std::string_view extension);
 // Writes through a temporary file and a rename, readable by the owner only.
 bool write_private(const std::filesystem::path& path, std::string_view bytes);

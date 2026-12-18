@@ -19,8 +19,10 @@ namespace zwui {
 
 struct ScreenFrame {
   std::string output;
-  // Upright pixels of the whole output.
+  // Upright pixels of the whole output, SDR for display.
   vw::Bitmap image;
+  // The same pixels as PQ BT.2020 from an HDR output; empty otherwise.
+  vw::Bitmap hdr;
 };
 
 struct WindowBox {
@@ -43,6 +45,8 @@ struct SelectionResult {
   // The frozen pixels inside `area`; for a window, decorations included, a
   // stand-in when capturing the window itself fails.
   vw::Bitmap pixels;
+  // pixels at full depth as PQ BT.2020, from an HDR output; empty otherwise.
+  vw::Bitmap hdr_pixels;
   std::array<double, 3> color{};
 };
 
@@ -69,7 +73,7 @@ class Selection {
  private:
   const ScreenFrame* frame(const std::string& output) const;
   // The frozen pixels of a logical, output-local area.
-  vw::Bitmap frozen(const std::string& output, Rect area) const;
+  vw::Bitmap frozen(const std::string& output, Rect area, bool hdr = false) const;
   void finish(std::optional<SelectionResult> result);
   void finish_region(const vw::Output& output);
   void finish_output(const vw::Output& output);

@@ -12,8 +12,12 @@
 #include <xdg-output-zwayland-server.hpp>
 #include <zwwm-capture-access-v1-zwayland-server.hpp>
 
+#include <drm_fourcc.h>
+
 #include <cerrno>
 #include <algorithm>
+#include <cmath>
+#include <span>
 #include <array>
 #include <cstdlib>
 #include <fcntl.h>
@@ -50,12 +54,15 @@ bool send_message(int socket, const Message& message) {
 }  // namespace
 
 struct PortalCapture::Impl {
+  // capture holds the probed size and depth; pixels are produced only at copy.
   struct Frame {
     Impl* owner = nullptr;
     zwayland::server::Resource* resource = nullptr;
     OutputCapture capture;
     std::uint64_t target_id = 0;
     std::uint32_t x = 0, y = 0, width = 0, height = 0;
+    std::vector<std::uint32_t> dmabuf_formats;
+    bool cursor = false;
     bool copied = false, terminal = false;
   };
   struct CanonicalFrame {
@@ -63,8 +70,11 @@ struct PortalCapture::Impl {
     zwayland::server::Resource* resource = nullptr;
     OutputCapture capture;
     std::uint32_t x = 0, y = 0, width = 0, height = 0;
+    std::vector<std::uint32_t> dmabuf_formats;
+    bool cursor = false;
     bool copied = false, terminal = false;
   };
+  enum class Delivery { ready, invalid_buffer, failed };
   struct Handle { Impl* owner = nullptr; zwayland::server::Resource* resource = nullptr; zwayland::server::Resource* manager = nullptr; ToplevelInfo info; bool closed = false; };
   struct ClientListener {
     zwayland::server::Listener listener{};
@@ -97,6 +107,7 @@ struct PortalCapture::Impl {
   Output output;
   ResolveOutput resolve_output;
   PortalClient portal_client;
+  Dmabuf dmabuf;
   std::uint32_t screencopy = 0;
   std::uint32_t canonical_screencopy = 0;
   std::uint32_t xdg_output_manager = 0;
@@ -146,12 +157,72 @@ struct PortalCapture::Impl {
     if (frame != nullptr && frame->owner != nullptr) std::erase(frame->owner->canonical_frames, frame);
     delete frame;
   }
+  static bool renders(const OutputCapture& capture, std::uint32_t format) {
+    return std::ranges::any_of(capture.dmabuf_formats, [format](const auto& entry) { return entry.first == format; });
+  }
+
+  // Formats the backend renders, most precise first for deep or HDR outputs; each with its modifiers.
+  static void announce_dmabuf(zwayland::server::Resource& resource, Frame& frame) {
+    const auto& capture = frame.capture;
+    if (capture.device)
+      protocol::zwwm_screencopy_frame_v1_send_dmabuf_device(resource, std::as_bytes(std::span(&*capture.device, 1)));
+    const bool deep = capture.ten_bit || capture.hdr;
+    const std::array<std::uint32_t, 3> order = deep ?
+        std::array{DRM_FORMAT_ABGR16161616F, DRM_FORMAT_XBGR2101010, DRM_FORMAT_XRGB8888} :
+        std::array{DRM_FORMAT_XRGB8888, DRM_FORMAT_XBGR2101010, DRM_FORMAT_ABGR16161616F};
+    for (const std::uint32_t format : order) {
+      if (!renders(capture, format)) continue;
+      frame.dmabuf_formats.push_back(format);
+      protocol::zwwm_screencopy_frame_v1_send_linux_dmabuf(resource, format, frame.width, frame.height);
+      for (const auto& [entry, modifier] : capture.dmabuf_formats)
+        if (entry == format)
+          protocol::zwwm_screencopy_frame_v1_send_dmabuf_modifier(resource, format, static_cast<std::uint32_t>(modifier >> 32U),
+                                                                  static_cast<std::uint32_t>(modifier));
+    }
+  }
+
+  // Captures now, into the client's DMA-BUF on the GPU or, for wl_shm, through a readback.
+  Delivery deliver(zwayland::server::Resource* buffer, const OutputCapture& announced, bool cursor,
+                   std::uint64_t target_id, std::uint32_t x, std::uint32_t y, std::uint32_t width,
+                   std::uint32_t height, const std::vector<std::uint32_t>& formats, bool hdr_signal) {
+    OutputCapture current;
+    current.output = announced.output;
+    current.hdr_signal = hdr_signal;
+    if (dmabuf) {
+      if (auto target = dmabuf(buffer)) {
+        const auto& attributes = *target->dmabuf;
+        if (std::find(formats.begin(), formats.end(), attributes.format) == formats.end() ||
+            attributes.width != width || attributes.height != height)
+          return Delivery::invalid_buffer;
+        target->x = x;
+        target->y = y;
+        current.target = *target;
+        if (!capture(current, cursor, target_id) || current.width != announced.width ||
+            current.height != announced.height)
+          return Delivery::failed;
+        return Delivery::ready;
+      }
+    }
+    if (!capture(current, cursor, target_id) || current.width != announced.width ||
+        current.height != announced.height)
+      return Delivery::failed;
+    return copy(buffer, current, x, y, width, height) ? Delivery::ready : Delivery::invalid_buffer;
+  }
+
   static void frame_copy(zwayland::server::Client*, zwayland::server::Resource* resource, zwayland::server::Resource* buffer) {
     auto* frame = resource->data<Frame>();
     if (frame == nullptr || frame->copied || frame->terminal) { resource->post_error(protocol::ZWWM_SCREENCOPY_FRAME_V1_ERROR_ALREADY_USED, "frame copy already requested or terminal"); return; }
     frame->copied = true;
-    if (!frame->owner->copy(buffer, frame->capture, frame->x, frame->y, frame->width, frame->height)) {
-      resource->post_error(protocol::ZWWM_SCREENCOPY_FRAME_V1_ERROR_INVALID_BUFFER, "buffer must be matching wl_shm storage in the announced format"); return;
+    const auto delivery = frame->owner->deliver(buffer, frame->capture, frame->cursor, frame->target_id, frame->x,
+                                                frame->y, frame->width, frame->height, frame->dmabuf_formats,
+                                                resource->version >= 2);
+    if (delivery == Delivery::invalid_buffer) {
+      resource->post_error(protocol::ZWWM_SCREENCOPY_FRAME_V1_ERROR_INVALID_BUFFER, "buffer must match an announced wl_shm or DMA-BUF format"); return;
+    }
+    if (delivery == Delivery::failed) {
+      frame->terminal = true;
+      protocol::zwwm_screencopy_frame_v1_send_failed(*resource, protocol::ZWWM_SCREENCOPY_FRAME_V1_FAILURE_UNAVAILABLE);
+      return;
     }
     timespec now{};
     if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) {
@@ -173,7 +244,7 @@ struct PortalCapture::Impl {
     if (self == nullptr || !self->trusted(client)) { manager->post_error(protocol::WL_DISPLAY_ERROR_INVALID_OBJECT, "unauthorized output capture"); return; }
     const auto selected = output == nullptr ? self->resolve_output(self->output(client, {})) : self->resolve_output(output);
     if (!selected || (output != nullptr && output != self->output(client, selected->id))) { manager->post_error(protocol::WL_DISPLAY_ERROR_INVALID_OBJECT, "unknown output capture"); return; }
-    auto* resource = client->create_resource(&protocol::zwwm_screencopy_frame_v1_interface, id, 1);
+    auto* resource = client->create_resource(&protocol::zwwm_screencopy_frame_v1_interface, id, std::min(manager->version, 2U));
     auto* frame = new Frame;
     frame->owner = self; frame->resource = resource;
     struct ZwwmScreencopyFrameV1FrameImplHandler {
@@ -190,7 +261,9 @@ resource->set_destroy_handler([](zwayland::server::Resource& destroyed) { frame_
 self->frames.push_back(frame);
 frame->target_id = target_id;
 frame->capture.output = selected->id;
+frame->capture.probe = true;
 const bool overlay_cursor = cursor != 0;
+frame->cursor = overlay_cursor;
 if ((overlay_cursor && !self->embedded_cursor) || !self->capture(frame->capture, overlay_cursor, target_id) ||
     frame->capture.width == 0 || frame->capture.height == 0) {
   frame->terminal = true;
@@ -216,6 +289,13 @@ if ((overlay_cursor && !self->embedded_cursor) || !self->capture(frame->capture,
         frame->capture.ten_bit ? protocol::WL_SHM_FORMAT_XBGR2101010 : protocol::WL_SHM_FORMAT_XRGB8888,
         frame->width, frame->height, frame->width * 4U);
     protocol::zwwm_screencopy_frame_v1_send_flags(*resource, 0);
+    if (resource->version < 2) return;
+    if (self->dmabuf) announce_dmabuf(*resource, *frame);
+    if (frame->capture.hdr)
+      protocol::zwwm_screencopy_frame_v1_send_hdr(*resource,
+          static_cast<std::uint32_t>(std::lround(frame->capture.reference_luminance)),
+          static_cast<std::uint32_t>(std::lround(frame->capture.maximum_luminance)));
+    protocol::zwwm_screencopy_frame_v1_send_buffer_done(*resource);
   }
   static void canonical_frame_copy(zwayland::server::Client*, zwayland::server::Resource* resource, zwayland::server::Resource* buffer, bool with_damage = false) {
     auto* frame = resource->data<CanonicalFrame>();
@@ -224,8 +304,15 @@ if ((overlay_cursor && !self->embedded_cursor) || !self->capture(frame->capture,
       return;
     }
     frame->copied = true;
-    if (!frame->owner->copy(buffer, frame->capture, frame->x, frame->y, frame->width, frame->height)) {
-      resource->post_error(protocol::ZWLR_SCREENCOPY_FRAME_V1_ERROR_INVALID_BUFFER, "buffer must be matching wl_shm storage in an announced format");
+    const auto delivery = frame->owner->deliver(buffer, frame->capture, frame->cursor, 0, frame->x, frame->y,
+                                                frame->width, frame->height, frame->dmabuf_formats, false);
+    if (delivery == Delivery::invalid_buffer) {
+      resource->post_error(protocol::ZWLR_SCREENCOPY_FRAME_V1_ERROR_INVALID_BUFFER, "buffer must match an announced wl_shm or DMA-BUF format");
+      return;
+    }
+    if (delivery == Delivery::failed) {
+      frame->terminal = true;
+      protocol::zwlr_screencopy_frame_v1_send_failed(*resource);
       return;
     }
     timespec now{};
@@ -271,6 +358,8 @@ resource->set_handler(protocol::zwlr_screencopy_frame_v1_handler(ZwlrScreencopyF
 resource->set_destroy_handler([](zwayland::server::Resource& destroyed) { canonical_frame_destroy(&destroyed); });
 self->canonical_frames.push_back(frame);
 frame->capture.output = selected->id;
+frame->capture.probe = true;
+frame->cursor = cursor != 0;
 if (!self->capture(frame->capture, cursor != 0, 0) || frame->capture.width == 0 || frame->capture.height == 0) {
   frame->terminal = true;
   protocol::zwlr_screencopy_frame_v1_send_failed(*resource);
@@ -294,6 +383,13 @@ if (!self->capture(frame->capture, cursor != 0, 0) || frame->capture.width == 0 
       protocol::zwlr_screencopy_frame_v1_send_buffer(*resource, protocol::WL_SHM_FORMAT_XBGR2101010, frame->width,
                                                      frame->height, frame->width * 4U);
     protocol::zwlr_screencopy_frame_v1_send_buffer(*resource, protocol::WL_SHM_FORMAT_XRGB8888, frame->width, frame->height, frame->width * 4U);
+    // One DMA-BUF format, the output's own: the GPU renders the frame straight into it.
+    const std::uint32_t native = frame->capture.ten_bit ? DRM_FORMAT_XBGR2101010 : DRM_FORMAT_XRGB8888;
+    if (resource->version >= 3 && self->dmabuf && renders(frame->capture, native)) {
+      frame->dmabuf_formats = {native};
+      protocol::zwlr_screencopy_frame_v1_send_linux_dmabuf(*resource, frame->dmabuf_formats.front(), frame->width,
+                                                           frame->height);
+    }
     if (resource->version >= 3) protocol::zwlr_screencopy_frame_v1_send_buffer_done(*resource);
   }
   static void bind_canonical_screencopy(zwayland::server::Client* client, void* data, std::uint32_t version, std::uint32_t id) {
@@ -390,7 +486,8 @@ send_xdg_output(resource, *info, output);
                      0, 0, -1, -1, false, handle->owner, handle->info.id);
   }
   static void send_handle(zwayland::server::Client* client, zwayland::server::Resource* manager, const ToplevelInfo& info) {
-    auto* resource = client->create_resource(&protocol::ext_zwwm_toplevel_handle_v1_interface, client->alloc_id(), 1);
+    auto* resource = client->create_resource(&protocol::ext_zwwm_toplevel_handle_v1_interface, client->alloc_id(),
+                                             std::min(manager->version, 2U));
     if (resource == nullptr) { client->post_no_memory(); return; }
     auto* handle = new Handle;
     handle->owner = manager->data<Impl>(); handle->resource = resource; handle->manager = manager; handle->info = info;
@@ -691,8 +788,10 @@ protocol::ext_zwwm_toplevels_v1_send_done(*resource);
 
 PortalCapture::PortalCapture(zwayland::server::Display* display, zwayland::server::EventLoop* event_loop, Capture capture, Copy copy,
                              MapRegion map_region, Toplevels toplevels, Output output,
-                             ResolveOutput resolve_output, bool embedded_cursor, PortalClient portal_client)
+                             ResolveOutput resolve_output, bool embedded_cursor, PortalClient portal_client,
+                             Dmabuf dmabuf)
     : impl_(std::make_unique<Impl>()) {
+  impl_->dmabuf = std::move(dmabuf);
   impl_->display = display;
   impl_->event_loop = event_loop;
   impl_->capture = std::move(capture);
@@ -704,7 +803,7 @@ PortalCapture::PortalCapture(zwayland::server::Display* display, zwayland::serve
   impl_->portal_client = std::move(portal_client);
   impl_->embedded_cursor = embedded_cursor;
   impl_->screencopy = display->add_global(
-      &protocol::zwwm_screencopy_view_manager_v1_interface, 1,
+      &protocol::zwwm_screencopy_view_manager_v1_interface, 2,
       [data = impl_.get()](zwayland::server::Client& client, std::uint32_t bound_version, std::uint32_t id) {
         Impl::bind_screencopy(&client, data, bound_version, id);
       });
@@ -719,7 +818,7 @@ PortalCapture::PortalCapture(zwayland::server::Display* display, zwayland::serve
         Impl::bind_xdg_output_manager(&client, data, bound_version, id);
       });
   impl_->toplevel_manager = display->add_global(
-      &protocol::ext_zwwm_toplevels_v1_interface, 1,
+      &protocol::ext_zwwm_toplevels_v1_interface, 2,
       [data = impl_.get()](zwayland::server::Client& client, std::uint32_t bound_version, std::uint32_t id) {
         Impl::bind_toplevels(&client, data, bound_version, id);
       });

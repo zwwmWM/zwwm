@@ -55,7 +55,7 @@ interface zwlr_screencopy_frame_v1 version 3 {
 ///
 /// Captures completed output compositions and reports presentation timing.
 /// Global visibility is compositor policy outside this wire contract.
-interface zwwm_screencopy_view_manager_v1 version 1 {
+interface zwwm_screencopy_view_manager_v1 version 2 {
   [[bitfield]] enum cursor_mode {
     hidden = 1,
     embedded = 2,
@@ -107,12 +107,14 @@ interface zwwm_screencopy_view_manager_v1 version 1 {
 
 /// one capture result
 ///
-/// The compositor sends buffer and flags before the client copies. A frame
-/// accepts exactly one copy request, using a wl_shm buffer matching the
-/// advertised format, dimensions, and stride. ready or failed is terminal;
+/// The compositor sends buffer and flags before the client copies; from
+/// version 2 it also sends zero or more linux_dmabuf events, then
+/// buffer_done. A frame accepts exactly one copy request, using a wl_shm
+/// buffer matching the advertised format, dimensions, and stride, or a
+/// linux-dmabuf buffer in one advertised format. ready or failed is terminal;
 /// clients must destroy the frame after either terminal event. The source is
 /// always compositor output, never a captured client's backing buffer.
-interface zwwm_screencopy_frame_v1 version 1 {
+interface zwwm_screencopy_frame_v1 version 2 {
   enum error {
     already_used = 0,
     invalid_buffer = 1,
@@ -135,16 +137,47 @@ interface zwwm_screencopy_frame_v1 version 1 {
   /// and no further events are sent for this object.
   request ~destroy();
 
-  /// copy into the advertised wl_shm buffer
+  /// copy into the advertised buffer
   ///
-  /// Supplying a non-SHM buffer or one whose format, size, stride, offset,
-  /// or storage is insufficient is a protocol error. A second copy is a
-  /// protocol error. Source loss, compositor inability to capture, and
-  /// capture cancellation are nonfatal failed events instead.
+  /// The compositor renders straight into a linux-dmabuf buffer on the GPU.
+  /// A buffer whose format, size, stride, offset, or storage does not match
+  /// an advertised one is a protocol error. A second copy is a protocol
+  /// error. Source loss, compositor inability to capture or to render into
+  /// the DMA-BUF, and capture cancellation are nonfatal failed events instead.
   request copy(object<wl_buffer> buffer);
 
   event buffer(uint<wl_shm.format> format, uint width, uint height, uint stride);
   event flags(uint<flags> flags);
+
+  /// the GPU that renders this frame into DMA-BUFs
+  ///
+  /// A dev_t, as in zwp_linux_dmabuf_feedback_v1.main_device. Buffers
+  /// allocated on this device import without cross-device copies. Sent
+  /// before the frame's linux_dmabuf events.
+  [[since(2)]] event dmabuf_device(array device);
+
+  /// a linux-dmabuf format the frame can be copied into
+  ///
+  /// format is a DRM fourcc. Sent once per format, most precise first, each
+  /// followed by the dmabuf_modifier events the compositor renders it with.
+  /// 16-bit float formats carry linear BT.709 light with 1.0 at SDR
+  /// reference white, exceeding 1.0 for HDR content. Other formats carry the
+  /// sRGB BT.709 signal; from an HDR output (see hdr), 10-bit formats carry
+  /// PQ BT.2020 and 8-bit formats a tone-mapped SDR image.
+  [[since(2)]] event linux_dmabuf(uint format, uint width, uint height);
+
+  /// a modifier the last linux_dmabuf format can be rendered with
+  [[since(2)]] event dmabuf_modifier(uint format, uint modifier_hi, uint modifier_lo);
+
+  /// the source is an HDR output
+  ///
+  /// Luminances are in cd/m²: SDR reference white and the output's peak.
+  /// Sent before buffer_done; absent for SDR sources. An XBGR2101010
+  /// wl_shm copy then carries PQ BT.2020, an XRGB8888 one tone-mapped SDR.
+  [[since(2)]] event hdr(uint reference_luminance, uint maximum_luminance);
+
+  /// all buffer types are announced; the client may copy
+  [[since(2)]] event buffer_done();
 
   /// copy completed
   ///

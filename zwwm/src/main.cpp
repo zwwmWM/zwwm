@@ -446,7 +446,10 @@ int main(int argc, char** argv) {
             return compositor_server.output_info(compositor_server.output_id(resource));
           },
           drm_backend.supports_embedded_cursor(),
-          [&compositor_server](zwayland::server::Client* client) { compositor_server.set_portal_client(client); });
+          [&compositor_server](zwayland::server::Client* client) { compositor_server.set_portal_client(client); },
+          [&compositor_server](zwayland::server::Resource* buffer) { return compositor_server.capture_dmabuf(buffer); });
+    drm_backend.set_capture_target_probe(
+        [&compositor_server](std::uint64_t key) { return compositor_server.capture_buffer_alive(key); });
     if (portal_capture != nullptr) {
       compositor_server.set_toplevel_observer([](void* data) { static_cast<zwwm::PortalCapture*>(data)->toplevels_changed(); }, portal_capture.get());
       if (!portal_capture->spawn(portal_executable)) {

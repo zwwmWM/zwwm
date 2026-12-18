@@ -43,6 +43,9 @@ class VulkanRenderer {
                                   std::uint32_t height, std::uint32_t row_pixels,
                                   std::optional<Rect> damage = std::nullopt);
   [[nodiscard]] TextureRef import_dmabuf(const DmabufAttributes& attributes);
+  // A client DMA-BUF to render into, such as a capture destination.
+  [[nodiscard]] TextureRef import_dmabuf_target(const DmabufAttributes& attributes);
+  [[nodiscard]] std::vector<std::uint64_t> render_dmabuf_modifiers(std::uint32_t format) const;
   // Exact import set for linux-dmabuf advertisement.
   [[nodiscard]] std::vector<std::pair<std::uint32_t, std::uint64_t>> dmabuf_formats() const;
   [[nodiscard]] TextureRef snapshot(const TextureRef& source);

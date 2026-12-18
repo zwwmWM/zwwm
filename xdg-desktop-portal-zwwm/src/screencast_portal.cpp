@@ -326,8 +326,16 @@ bool ScreenCastPortal::request_frame(Session& session) {
   const std::string path = session.path;
   const auto done = [this, path](std::optional<CaptureFrame> frame) { captured(path, std::move(frame)); };
   const bool cursor = session.cursor_mode == kEmbeddedCursor;
-  session.capture = session.source_type == kWindow ? captures_.toplevel(session.source_id, cursor, done)
-                                                   : captures_.output(session.source_id, cursor, done);
+  session.target.reset();
+  if (session.stream != nullptr && session.stream->dmabuf()) {
+    session.target = session.stream->acquire();
+    // Every buffer is with the consumer; its next process callback asks again.
+    if (!session.target) return true;
+    if (std::ranges::find(session.target_keys, session.target->key) == session.target_keys.end())
+      session.target_keys.push_back(session.target->key);
+  }
+  session.capture = session.source_type == kWindow ? captures_.toplevel(session.source_id, cursor, done, session.target)
+                                                   : captures_.output(session.source_id, cursor, done, session.target);
   return session.capture != 0;
 }
 
@@ -357,11 +365,29 @@ void ScreenCastPortal::captured(const std::string& path, std::optional<CaptureFr
   if (found == sessions_.end()) return;
   Session& session = *found->second;
   session.capture = 0;
+  const auto target = std::exchange(session.target, std::nullopt);
+  // Rendering into the DMA-BUF failed and was printed; there is no CPU fallback. The buffer
+  // stays held and the next presentation tries the GPU again.
+  if (!frame && target && session.stage == Stage::active) return;
   if (!frame) return close_session(path, true);
   if (session.stage == Stage::starting) return begin_pipewire(session, std::move(*frame));
   if (session.stage != Stage::active) return;
   if (frame->width != session.width || frame->height != session.height) return close_session(path, true);
-  session.stream->submit(to_xrgb8888(*frame), frame->seconds, frame->nanoseconds);
+  if (frame->hdr != session.stream->hdr() || (frame->hdr && frame->reference_luminance != session.reference_luminance)) {
+    session.reference_luminance = frame->reference_luminance;
+    session.stream->set_hdr(frame->hdr, frame->hdr ? frame->reference_luminance : 203U);
+  }
+  // The source now renders on another GPU or with other layouts, as when a window moves
+  // between outputs: buffers are renegotiated there.
+  if (frame->unrendered) {
+    session.stream->set_source(frame->dmabuf_device, frame->dmabuf_modifiers);
+    return;
+  }
+  if (frame->dmabuf) {
+    if (target) session.stream->present(target->key, frame->seconds, frame->nanoseconds);
+  } else {
+    session.stream->submit(frame->xrgb, frame->ten_bit, frame->seconds, frame->nanoseconds);
+  }
   session.pipewire_ready = false;
   maybe_capture(session);
 }
@@ -371,9 +397,18 @@ void ScreenCastPortal::begin_pipewire(Session& session, CaptureFrame frame) {
   session.width = frame.width;
   session.height = frame.height;
   session.first_frame = std::move(frame);
+  session.reference_luminance = session.first_frame.reference_luminance;
   Loop& loop = bus_.loop();
-  session.stream = std::make_unique<PipeWireStream>(session.width, session.height,
+  const CaptureFrame& first = session.first_frame;
+  PipeWireStream::Options options{.deep = first.ten_bit || first.hdr, .hdr = first.hdr, .ten_bit = first.ten_bit,
+                                  .reference_luminance = first.hdr ? first.reference_luminance : 203U,
+                                  .device = first.dmabuf_device, .dmabuf_modifiers = first.dmabuf_modifiers};
+  session.stream = std::make_unique<PipeWireStream>(session.width, session.height, std::move(options),
                                                     [&loop](std::function<void()> task) { loop.post(std::move(task)); });
+  session.stream->on_buffer_removed = [this, path](std::uint64_t key) {
+    captures_.client().forget_target(key);
+    if (const auto it = sessions_.find(path); it != sessions_.end()) std::erase(it->second->target_keys, key);
+  };
   session.stream->on_ready = [this, path] { stream_ready(path); };
   session.stream->on_failed = [this, path] { close_session(path, true); };
   session.stream->on_frame_needed = [this, path] {
@@ -382,8 +417,12 @@ void ScreenCastPortal::begin_pipewire(Session& session, CaptureFrame frame) {
     Session& current = *it->second;
     current.pipewire_ready = true;
     current.presentation_pending = true;
-    if (!current.first_frame.xrgb.empty()) {
-      if (current.stream->submit(to_xrgb8888(current.first_frame), current.first_frame.seconds,
+    // The first frame came through shared memory to size the stream. A DMA-BUF stream drops it:
+    // the compositor renders a fresh one into the buffer once the stream is active.
+    if (!current.first_frame.xrgb.empty() && current.stream->dmabuf()) {
+      current.first_frame = {};
+    } else if (!current.first_frame.xrgb.empty()) {
+      if (current.stream->submit(current.first_frame.xrgb, current.first_frame.ten_bit, current.first_frame.seconds,
                                  current.first_frame.nanoseconds))
         current.first_frame = {};
       current.pipewire_ready = false;
@@ -448,5 +487,6 @@ void ScreenCastPortal::close_session(const std::string& path, bool notify) {
   for (const std::uint64_t id : pending) complete_request(id, notify ? 2 : 1);
   if (notify) session->object->emit_closed();
   session->stream.reset();
+  for (const std::uint64_t key : session->target_keys) captures_.client().forget_target(key);
   bus_.loop().post([object = std::shared_ptr<dbus::Session>(std::move(session->object))] {});
 }

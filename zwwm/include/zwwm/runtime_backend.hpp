@@ -8,10 +8,12 @@
 #include <utility>
 #include <vector>
 #include <unordered_map>
+#include <functional>
 
 #include "zwwm/output.hpp"
 #include "zwwm/error_popup.hpp"
 #include "zwwm/plugin.hpp"
+#include "zwwm/renderer/frame.hpp"
 
 struct gbm_bo;
 struct libinput;
@@ -57,6 +59,8 @@ class RuntimeBackend {
   [[nodiscard]] bool capture_toplevel(std::uint64_t id, OutputCapture& capture,
                                       bool overlay_cursor = false);
   [[nodiscard]] bool supports_embedded_cursor() const;
+  // Whether a wl_buffer key is still live, so imported capture targets are dropped with their buffers.
+  void set_capture_target_probe(std::function<bool(std::uint64_t)> alive);
 
   static int on_seat_fd(int fd, std::uint32_t mask, void* data);
   static int on_udev_fd(int fd, std::uint32_t mask, void* data);
@@ -81,6 +85,9 @@ class RuntimeBackend {
   bool try_direct_scanout(DrmOutput& card);
   void report_tearing(DrmOutput& card);
   void store_capture_surface(const ShmBufferView& buffer);
+  void describe_capture(DrmDevice& device, OutputCapture& capture);
+  bool render_capture_target(DrmDevice& device, OutputCapture& capture, const renderer::TextureRef* source,
+                             const renderer::FramePlan* overlay);
   void release_direct_frame(DrmOutput& card, std::uint32_t framebuffer, std::uint64_t buffer_id);
   void add_drm_device(const char* path);
   void remove_drm_device(const char* path);
@@ -120,6 +127,7 @@ class RuntimeBackend {
   int error_timer_ = -1;
   std::uint64_t last_capture_ms_ = 0;
   std::unordered_map<std::uint64_t, std::uint64_t> capture_requests_;
+  std::function<bool(std::uint64_t)> capture_target_alive_;
   std::vector<std::unique_ptr<DrmDevice>> devices_;
   std::vector<std::pair<int, int>> restricted_devices_;
   bool active_ = false;

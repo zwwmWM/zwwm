@@ -183,7 +183,7 @@ void chunk(std::string& png, const char* type, const unsigned char* data, std::s
 
 }  // namespace
 
-std::string encode_png(const vw::Bitmap& bitmap) {
+std::string encode_png(const vw::Bitmap& bitmap, bool pq) {
   if (bitmap.empty()) return {};
   const std::size_t width = bitmap.width, height = bitmap.height;
   const bool deep = static_cast<bool>(bitmap.rgba16);
@@ -259,6 +259,11 @@ std::string encode_png(const vw::Bitmap& bitmap) {
   header[8] = deep ? 16 : 8;              // bits per channel
   header[9] = alpha ? 6 : 2;              // RGBA or RGB
   chunk(png, "IHDR", header.data(), header.size());
+  if (pq) {
+    // cICP: BT.2020 primaries, PQ transfer, RGB, full range.
+    const std::array<unsigned char, 4> cicp{9, 16, 0, 1};
+    chunk(png, "cICP", cicp.data(), cicp.size());
+  }
   chunk(png, "IDAT", zlib.data(), zlib.size());
   chunk(png, "IEND", nullptr, 0);
   return png;

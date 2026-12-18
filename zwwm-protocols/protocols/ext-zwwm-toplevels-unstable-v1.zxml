@@ -19,7 +19,7 @@ all copies or substantial portions of the Software.
 /// Enumerates toplevels available to this manager binding. Availability and
 /// global visibility are compositor policy rather than part of this wire
 /// contract.
-interface ext_zwwm_toplevels_v1 version 1 {
+interface ext_zwwm_toplevels_v1 version 2 {
   /// stop inventory observation
   ///
   /// All handles created by this manager are closed. No manager done event
@@ -48,7 +48,7 @@ interface ext_zwwm_toplevels_v1 version 1 {
 ///
 /// Metadata may be empty when unavailable. A handle cannot be used after
 /// closed, and closed is terminal.
-interface ext_zwwm_toplevel_handle_v1 version 1 {
+interface ext_zwwm_toplevel_handle_v1 version 2 {
   [[bitfield]] enum state {
     maximized = 1,
     fullscreen = 2,
@@ -64,7 +64,8 @@ interface ext_zwwm_toplevel_handle_v1 version 1 {
   /// client-logical size. It excludes compositor decoration, effects,
   /// opacity, animation, occlusion, and unrelated scene nodes. The cursor is
   /// included only when requested and supported. The returned frame
-  /// advertises a SHM buffer contract; source loss is a nonfatal failure.
+  /// advertises a SHM buffer contract, plus DMA-BUF formats from version 2;
+  /// source loss is a nonfatal failure.
   request capture(new<zwwm_screencopy_frame_v1> frame, int overlay_cursor);
 
   event title(string title);

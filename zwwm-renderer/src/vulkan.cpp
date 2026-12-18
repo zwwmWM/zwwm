@@ -1327,6 +1327,19 @@ TextureRef VulkanRenderer::import_dmabuf(const DmabufAttributes& attributes) {
   return vlk::Image::import_dmabuf(state_->device, attributes, VK_IMAGE_USAGE_SAMPLED_BIT, &last_error_);
 }
 
+TextureRef VulkanRenderer::import_dmabuf_target(const DmabufAttributes& attributes) {
+  if (!ready()) {
+    last_error_ = "Vulkan renderer is not initialized";
+    return nullptr;
+  }
+  return vlk::Image::import_dmabuf(state_->device, attributes, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, &last_error_);
+}
+
+std::vector<std::uint64_t> VulkanRenderer::render_dmabuf_modifiers(std::uint32_t format) const {
+  if (!ready()) return {};
+  return state_->device->render_modifiers(format);
+}
+
 std::vector<std::pair<std::uint32_t, std::uint64_t>> VulkanRenderer::dmabuf_formats() const {
   if (!ready()) return {};
   return state_->device->sampled_dmabuf_formats();

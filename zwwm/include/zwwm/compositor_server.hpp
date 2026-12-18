@@ -254,6 +254,9 @@ class CompositorServer {
   bool copy_capture_buffer(zwayland::server::Resource* buffer, const OutputCapture& capture,
                            std::uint32_t source_x, std::uint32_t source_y,
                            std::uint32_t width, std::uint32_t height);
+  // The DMA-BUF behind a linux-dmabuf wl_buffer, keyed by buffer; nullopt for any other buffer.
+  [[nodiscard]] std::optional<CaptureTarget> capture_dmabuf(zwayland::server::Resource* buffer) const;
+  [[nodiscard]] bool capture_buffer_alive(std::uint64_t key) const;
   bool map_capture_region(const OutputCapture& capture, std::int32_t x, std::int32_t y,
                           std::int32_t width, std::int32_t height,
                           std::uint32_t* capture_x, std::uint32_t* capture_y,
@@ -268,6 +271,8 @@ class CompositorServer {
                                      std::string* error);
   void set_dmabuf_feedback(std::vector<std::pair<std::uint32_t, std::uint64_t>> formats,
                            std::optional<dev_t> main_device = std::nullopt);
+  // Layouts the GPU renders captures into; linux-dmabuf imports them though surfaces never get them advertised.
+  void set_capture_dmabuf_formats(std::vector<std::pair<std::uint32_t, std::uint64_t>> formats);
   // Called by a backend after its target buffer has been committed.
   // next_frame_us: predicted steady-clock time of the next vblank, 0 when unknown.
   void notify_frame_presented(OutputId output = {}, std::uint64_t next_frame_us = 0);
