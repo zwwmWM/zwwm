@@ -457,7 +457,7 @@ void apply_cursor_hint(PointerConstraint* constraint) {
   std::int32_t x = static_cast<int>(constraint->hint_x), y = static_cast<int>(constraint->hint_y);
   auto rects = constraint_rects(constraint);
   if (!point_in_rects(rects, x, y)) return;
-  if (root(constraint->surface) != nullptr && root(constraint->surface)->xdg_surface != nullptr)
+  if (managed_surface(constraint->surface))
     surface_global_from_local(constraint->surface, x, y, &constraint->seat->pointer_x, &constraint->seat->pointer_y);
   else {
     std::int32_t surface_x = 0, surface_y = 0;

@@ -488,6 +488,7 @@ void sync_pointer_position(SeatState* seat);
 std::vector<Rect> constraint_rects(const PointerConstraint* constraint);
 bool confine_to_rects(const std::vector<Rect>& rects, std::int32_t old_x, std::int32_t old_y,
                       std::int32_t* x, std::int32_t* y);
+void apply_cursor_hint(PointerConstraint* constraint);
 void deactivate_constraint(PointerConstraint* constraint, bool send_event);
 void update_pointer_constraints(SeatState* seat, std::int32_t x, std::int32_t y);
 PointerConstraint* active_constraint(SeatState* seat);
@@ -548,6 +549,7 @@ void reset_virtual_keyboards(SeatState* seat);
 UniqueFd keymap_fd(std::string_view keymap);
 UniqueFd keymap_fd(const SeatState& seat);
 SurfaceState* surface_at_global(const Observer* observer, std::int32_t x, std::int32_t y);
+void rebase_pointer(Observer* observer);
 bool managed_surface(const SurfaceState* surface);
 bool focusable_toplevel(const Observer*, const SurfaceState*, const SurfaceState*);
 void emit_policy_input(Observer* observer, const PolicyInput& input);
