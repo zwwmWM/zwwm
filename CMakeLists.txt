@@ -10,6 +10,33 @@ project(zwwm VERSION "${ZWWM_PROJECT_VERSION}" LANGUAGES C CXX)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
              "${CMAKE_CURRENT_SOURCE_DIR}/.version")
 
+# Git builds report git-rolling-<commit> instead of the release in .version.
+option(ZWWM_GIT_VERSION "Identify the build by its git commit (zwwm git-rolling-<commit>)" OFF)
+if(ZWWM_GIT_VERSION)
+  find_package(Git REQUIRED)
+  execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse --short HEAD
+                  WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+                  OUTPUT_VARIABLE ZWWM_GIT_COMMIT OUTPUT_STRIP_TRAILING_WHITESPACE
+                  RESULT_VARIABLE ZWWM_GIT_RESULT ERROR_QUIET)
+  if(NOT ZWWM_GIT_RESULT EQUAL 0 OR ZWWM_GIT_COMMIT STREQUAL "")
+    message(FATAL_ERROR "ZWWM_GIT_VERSION needs a git checkout")
+  endif()
+  set(ZWWM_VERSION "git-rolling-${ZWWM_GIT_COMMIT}")
+  # Reconfigure when HEAD moves, so the commit never goes stale.
+  execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse --absolute-git-dir
+                  WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+                  OUTPUT_VARIABLE ZWWM_GIT_DIR OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+  execute_process(COMMAND "${GIT_EXECUTABLE}" symbolic-ref -q HEAD
+                  WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+                  OUTPUT_VARIABLE ZWWM_GIT_REF OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+  foreach(path HEAD packed-refs ${ZWWM_GIT_REF})
+    if(EXISTS "${ZWWM_GIT_DIR}/${path}")
+      set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ZWWM_GIT_DIR}/${path}")
+    endif()
+  endforeach()
+  message(STATUS "zwwm version: ${ZWWM_VERSION}")
+endif()
+
 if(NOT CMAKE_C_COMPILER_ID STREQUAL "Clang" OR
    NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
   message(FATAL_ERROR "zwwm requires Clang for both C and C++")
