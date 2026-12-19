@@ -2,12 +2,14 @@
 
 // Copyright 2026 binarylinuxx
 // SPDX-License-Identifier: BSD-3-Clause
+#include "zwwm/animation.hpp"
 #include "zwwm/renderer/scene.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <optional>
 
 namespace zwwm {
 
@@ -21,6 +23,7 @@ struct OverviewMotion {
   double from = 0, target = 0;
   std::uint64_t started = 0;  // microseconds
   std::uint32_t duration = 0;  // milliseconds
+  std::optional<AnimationCurve> curve;  // Empty keeps the built-in easing.
 
   bool active(std::uint64_t now) const {
     return duration != 0 && from != target && (now < started || now - started < std::uint64_t{duration} * 1000U);
@@ -28,13 +31,13 @@ struct OverviewMotion {
   double sample(std::uint64_t now) const {
     if (!active(now)) return target;
     const double t = now <= started ? 0 : std::clamp(static_cast<double>(now - started) / (duration * 1000.0), 0.0, 1.0);
-    // A critically damped response, normalized to settle exactly at the endpoint.
-    const double eased = (1 - (1 + 8 * t) * std::exp(-8 * t)) / (1 - 9 * std::exp(-8.0));
+    // Built-in: critically damped, normalized to settle exactly at the endpoint.
+    const double eased = curve ? evaluate_curve(*curve, t) : (1 - (1 + 8 * t) * std::exp(-8 * t)) / (1 - 9 * std::exp(-8.0));
     return from + (target - from) * eased;
   }
   void reset(double value) { from = target = value; duration = 0; }
-  void retarget(double value, std::uint64_t now, std::uint32_t ms) {
-    from = sample(now); target = value; started = now; duration = ms;
+  void retarget(double value, std::uint64_t now, std::uint32_t ms, std::optional<AnimationCurve> easing = {}) {
+    from = sample(now); target = value; started = now; duration = ms; curve = std::move(easing);
     if (ms == 0) reset(value);
   }
 };

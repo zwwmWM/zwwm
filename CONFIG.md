@@ -532,10 +532,13 @@ animations = {
 }
 ```
 
-`open`, `close`, `move`, `fade` and `tag` each take `curve` and
+`open`, `close`, `move`, `fade`, `tag` and `overview` each take `curve` and
 `duration-ms`; `open`, `close` and `move` also take `enabled`, which is the
 same switch as `open-window`, `close` and `resize`. `close = false` still
-works. The overview zoom keeps its own easing.
+works. `overview.duration-ms` is the same value as `overview-duration-ms`.
+Without `overview.curve` the overview zoom and scroll keep their built-in
+critically damped easing; the zoom clamps at its endpoints, so overshoot only
+shows on scrolling.
 
 ### Close reflow
 

@@ -1437,7 +1437,8 @@ void notify_surface(SurfaceState* s) {
       s->observer->event_data, root(s)->layer_surface != nullptr ? "layer" : "window");
    if (s->observer->callback == nullptr) return;
    if (s->observer->overview_visible && !s->observer->overview_repainting) {
-     refresh_overview(s->observer);
+     // While animating, the next presented frame resends the whole scene anyway.
+     if (!s->observer->overview_animating) refresh_overview(s->observer);
      return;
    }
   auto* scene_root = root(s);
@@ -1731,8 +1732,11 @@ void refresh_overview(Observer* observer, std::uint64_t now) {
   observer->overview_progress = observer->overview_motion.sample(now);
   observer->overview_scroll = observer->overview_scroll_motion.sample(now);
   observer->overview_visible = observer->overview || observer->overview_progress > 0 || observer->overview_motion.active(now);
-  observer->seat->cursor_override_shape = observer->overview_visible ? "left_ptr" : "";
-  apply_cursor_shape(observer->seat);
+  // Re-applying an unchanged shape commits the cursor plane, which starves the content flip.
+  if (const char* shape = observer->overview_visible ? "left_ptr" : ""; observer->seat->cursor_override_shape != shape) {
+    observer->seat->cursor_override_shape = shape;
+    apply_cursor_shape(observer->seat);
+  }
   observer->overview_repainting = true;
   observer->callback(observer->data, ShmBufferView{.output = {}, .camera_frame = true, .window_shader = {}, .border_shader = {}});
   for (const auto& output : *observer->outputs) {
@@ -1754,7 +1758,10 @@ void refresh_overview(Observer* observer, std::uint64_t now) {
 void update_overview(Observer* observer, bool enabled) {
   if (observer == nullptr) return;
   const auto now = monotonic_us();
-  const auto duration = observer->config->animations.enabled ? observer->config->animations.overview_duration_ms : 0;
+  const auto& animations = observer->config->animations;
+  const auto duration = animations.enabled ? animations.overview_duration_ms : 0;
+  const auto& curve_name = animations.kind_curves[static_cast<std::size_t>(AnimationKind::overview)];
+  const auto curve = curve_name.empty() ? std::nullopt : animations.find_curve(curve_name);
   if (enabled && !observer->overview_visible) {
     observer->overview_scroll_motion.reset(observer->overview_first_tag);
     auto* seat = observer->seat;
@@ -1776,9 +1783,9 @@ void update_overview(Observer* observer, bool enabled) {
   if (observer->overview != enabled) end_interactive(observer->seat);
   observer->overview = enabled;
   if (observer->overview_motion.target != (enabled ? 1 : 0) || duration == 0)
-    observer->overview_motion.retarget(enabled ? 1 : 0, now, duration);
+    observer->overview_motion.retarget(enabled ? 1 : 0, now, duration, curve);
   if (enabled && (observer->overview_scroll_motion.target != observer->overview_first_tag || duration == 0))
-    observer->overview_scroll_motion.retarget(observer->overview_first_tag, now, duration);
+    observer->overview_scroll_motion.retarget(observer->overview_first_tag, now, duration, curve);
   refresh_overview(observer);
 }
 void notify_surface_tree(SurfaceState* s) {

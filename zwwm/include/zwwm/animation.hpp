@@ -17,8 +17,8 @@ namespace zwwm {
 enum class TagTransitionAxis : std::uint8_t { horizontal, vertical };
 enum class CloseReflow : std::uint8_t { slide, scale };
 enum class AnimationCurveKind : std::uint8_t { bezier, back, elastic, bounce, spring, path };
-enum class AnimationKind : std::uint8_t { open, close, move, fade, tag };
-inline constexpr std::size_t kAnimationKinds = 5;
+enum class AnimationKind : std::uint8_t { open, close, move, fade, tag, overview };
+inline constexpr std::size_t kAnimationKinds = 6;
 
 struct AnimationPathPoint {
   bool operator==(const AnimationPathPoint&) const = default;

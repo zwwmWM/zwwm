@@ -1370,6 +1370,7 @@ RuntimeConfigResult compile_runtime_config(const lang::Config& parsed) {
           {"move", AnimationKind::move, &animations.resize, &animations.move_duration_ms},
           {"fade", AnimationKind::fade, nullptr, &animations.fade_duration_ms},
           {"tag", AnimationKind::tag, nullptr, &animations.tag_duration_ms},
+          {"overview", AnimationKind::overview, nullptr, &animations.overview_duration_ms},
       };
       for (const auto& section : sections) {
         const auto* value = lang::find_field(*object, section.name);
