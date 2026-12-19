@@ -239,7 +239,7 @@ struct WindowManagerProtocol::Impl {
         else t->fail("animations.close-reflow must be slide or scale");
         return;
       }
-      constexpr std::array<const char*, kAnimationKinds> kinds = {"open", "close", "move", "fade", "tag"};
+      constexpr std::array<const char*, kAnimationKinds> kinds = {"open", "close", "move", "fade", "tag", "overview"};
       for (std::size_t kind = 0; kind <= kAnimationKinds; ++kind) {
         const bool global = kind == kAnimationKinds;
         if (name != (global ? std::string("animations.curve") : "animations." + std::string(kinds[kind]) + ".curve")) continue;
