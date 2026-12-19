@@ -3,12 +3,11 @@
 
 let
   cfg = config.programs.zwwm;
-  defaultPackage = if cfg.xwayland.enable
-    then self.packages.${pkgs.stdenv.hostPlatform.system}.zwwm
-    else self.packages.${pkgs.stdenv.hostPlatform.system}.zwwm-no-xwayland;
+  # Built from the system's nixpkgs: the flake's own pin can lag its glibc behind /run/opengl-driver.
+  defaultPackage = self.lib.mkZwwm pkgs { xwayland = cfg.xwayland.enable; };
   package = if cfg.package == null then defaultPackage else cfg.package;
   ztermPackage = if cfg.zterm.package == null
-    then self.packages.${pkgs.stdenv.hostPlatform.system}.zterm
+    then (pkgs.extend self.overlays.default).zterm
     else cfg.zterm.package;
   zw = import ./zw-format.nix { inherit lib; };
   compositorConfig = zw.render cfg.settings + cfg.extraConfig;
@@ -20,7 +19,7 @@ in {
     package = lib.mkOption {
       type = lib.types.nullOr lib.types.package;
       default = null;
-      description = "zwwm package to install. Null selects the package from this flake.";
+      description = "zwwm package to install. Null builds this flake's zwwm against the system nixpkgs.";
     };
 
     xwayland.enable = lib.mkOption {
@@ -51,7 +50,7 @@ in {
       package = lib.mkOption {
         type = lib.types.nullOr lib.types.package;
         default = null;
-        description = "zterm package to install. Null selects the package from this flake.";
+        description = "zterm package to install. Null builds this flake's zterm against the system nixpkgs.";
       };
 
       settings = lib.mkOption {

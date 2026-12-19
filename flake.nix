@@ -18,7 +18,18 @@
         fileset = nixpkgs.lib.fileset.unions [ ./zwayland-scanner ./zwayland ./zwwm-protocols ];
       };
       vwFor = system: vw.packages.${system}.vw.override { zwwm = zwaylandSource; };
+      # pkgs must already carry overlays.default.
+      mkZwwm = pkgs: { xwayland ? true }:
+        pkgs.callPackage ./nix/package.nix {
+          inherit self;
+          stdenv = pkgs.clangStdenv;
+          xwaylandSupport = xwayland;
+          vw = vwFor pkgs.stdenv.hostPlatform.system;
+        };
     in {
+      # Builds zwwm against a caller's nixpkgs, so its glibc matches the system Mesa.
+      lib.mkZwwm = pkgs: mkZwwm (pkgs.extend self.overlays.default);
+
       overlays.default = final: prev: {
         zwayland-scanner = final.callPackage ./nix/zwayland-scanner.nix {
           stdenv = final.clangStdenv;
@@ -44,19 +55,12 @@
       packages = forAllSystems (system:
         let
           pkgs = nixpkgs.legacyPackages.${system}.extend self.overlays.default;
-          mkZwwm = { xwayland ? true }:
-            pkgs.callPackage ./nix/package.nix {
-              inherit self;
-              stdenv = pkgs.clangStdenv;
-              xwaylandSupport = xwayland;
-              vw = vwFor system;
-            };
         in {
           inherit (pkgs) zwayland zwayland-scanner zwwm-protocols zwwm-vlk zterm libzterm zw-lang;
           vw = vwFor system;
-          default = mkZwwm { };
-          zwwm = mkZwwm { };
-          zwwm-no-xwayland = mkZwwm { xwayland = false; };
+          default = mkZwwm pkgs { };
+          zwwm = mkZwwm pkgs { };
+          zwwm-no-xwayland = mkZwwm pkgs { xwayland = false; };
         });
 
       apps = forAllSystems (system: {
