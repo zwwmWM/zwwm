@@ -346,8 +346,8 @@ void Image::transition(VkCommandBuffer commands, VkImageLayout layout, bool disc
       .subresourceRange = kColorRange,
   };
   if (external_ && !owned_) {
-    // Foreign producers leave their contents in GENERAL.
-    barrier.srcStageMask = VK_PIPELINE_STAGE_2_NONE;
+    // Foreign producers leave their contents in GENERAL; ALL_COMMANDS chains the acquire after the fence wait.
+    barrier.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
     barrier.srcAccessMask = VK_ACCESS_2_NONE;
     barrier.oldLayout = discard ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_GENERAL;
     barrier.srcQueueFamilyIndex = device_->foreign_queue_family();
