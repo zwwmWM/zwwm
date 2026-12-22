@@ -2,6 +2,25 @@
 
 All notable changes to zwwm are documented here.
 
+## 1.3.1 - 2026-12-22
+
+### Compositor
+
+- The overview animation no longer stalls: re-applying an unchanged cursor
+  held back content flips while it ran.
+- New `animations.overview` section with `curve` and `duration-ms`; without a
+  curve the overview keeps its built-in easing.
+- DMA-BUF images are acquired only after the client's fence wait.
+
+### Packaging
+
+- New Void Linux packages (x86_64, glibc): `zwwm`, `vw` and `vw-devel`. xbps
+  installs from a repository, so in the directory holding the downloads run
+  `xbps-rindex -a *.xbps`, then `sudo xbps-install -R . zwwm`.
+- The NixOS module builds zwwm and zterm against the system's nixpkgs, so
+  their glibc matches the system Mesa.
+- Every package names binarylinuxx as its maintainer.
+
 ## 1.3.0 - 2026-12-18
 
 ### Highlights
