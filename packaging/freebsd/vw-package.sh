@@ -6,6 +6,7 @@ plist=$ZWWM_WORK/vw-plist
 (cd "$VW_STAGE" && find . \( -type f -o -type l \) | sort | sed 's|^\.||') >"$plist"
 {
   cat "$ZWWM_RECIPE/vw-manifest.in"
+  echo "maintainer: \"$PACKAGER\""
   echo "version: \"${VW_VERSION}.${VW_DATE}\""
   echo "deps: {"
   # Each runtime package is pinned to the version installed in the build VM.

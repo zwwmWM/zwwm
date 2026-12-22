@@ -18,6 +18,7 @@ shlibs=$(dpkg-shlibdeps -O --ignore-missing-info -l"$vw_libdir" "${elf[@]}" | se
 control=$(<"$ZWWM_RECIPE/control.in")
 control=${control//@VERSION@/$version}
 control=${control//@ARCH@/$arch}
+control=${control//@PACKAGER@/$PACKAGER}
 control=${control//@SHLIBS@/$shlibs}
 control=${control//@VW_VERSION@/${VW_VERSION}+git${VW_DATE}.${VW_REV}}
 printf '%s\n' "$control" >"$ZWWM_STAGE/DEBIAN/control"

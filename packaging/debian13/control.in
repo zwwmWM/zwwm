@@ -1,7 +1,7 @@
 Package: zwwm
 Version: @VERSION@
 Architecture: @ARCH@
-Maintainer: zwwmWM <zwwmWM@users.noreply.github.com>
+Maintainer: @PACKAGER@
 Section: x11
 Priority: optional
 Homepage: https://github.com/zwwmWM/zwwm

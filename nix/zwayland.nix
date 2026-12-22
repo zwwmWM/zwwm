@@ -20,6 +20,7 @@ stdenv.mkDerivation {
     description = "Independent C++26 Wayland client, server, and wire libraries";
     homepage = "https://github.com/zwwmWM/zwwm";
     license = lib.licenses.bsd3;
+    maintainers = import ./maintainers.nix;
     platforms = lib.platforms.linux;
   };
 }

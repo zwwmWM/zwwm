@@ -13,6 +13,7 @@ stdenv.mkDerivation {
   meta = {
     description = "Native zw configuration parser and validation library";
     license = lib.licenses.bsd3;
+    maintainers = import ./maintainers.nix;
     platforms = lib.platforms.linux;
   };
 }
