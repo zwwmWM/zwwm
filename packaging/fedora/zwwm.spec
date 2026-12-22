@@ -5,6 +5,7 @@ Version:        %{zwwm_version}
 Release:        1%{?dist}
 Summary:        Wayland compositor with tiling and endless-canvas layouts
 License:        BSD-3-Clause
+Packager:       %{packager}
 URL:            https://github.com/zwwmWM/zwwm
 Requires:       xorg-x11-server-Xwayland
 Requires:       xdg-desktop-portal

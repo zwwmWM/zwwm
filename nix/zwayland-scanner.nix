@@ -16,6 +16,7 @@ stdenv.mkDerivation {
     description = "Native C++26 Wayland client/server binding generator";
     homepage = "https://github.com/zwwmWM/zwwm";
     license = lib.licenses.bsd3;
+    maintainers = import ./maintainers.nix;
     platforms = lib.platforms.linux;
     mainProgram = "zwayland-scanner";
   };

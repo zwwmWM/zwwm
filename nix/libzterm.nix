@@ -13,6 +13,7 @@ stdenv.mkDerivation {
   meta = {
     description = "Native terminal state and VT engine for zterm";
     license = lib.licenses.bsd3;
+    maintainers = import ./maintainers.nix;
     platforms = lib.platforms.linux;
   };
 }

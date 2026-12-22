@@ -1,7 +1,7 @@
 Package: vw
 Version: @VERSION@
 Architecture: @ARCH@
-Maintainer: zwwmWM <zwwmWM@users.noreply.github.com>
+Maintainer: @PACKAGER@
 Section: libs
 Priority: optional
 Homepage: https://github.com/binarylinuxx/vw

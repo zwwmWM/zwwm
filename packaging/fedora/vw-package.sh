@@ -15,6 +15,7 @@ done
    -o -path '*/include/vw/*' -o -path '*/share/vw/*' \) | sort | sed 's|^|%dir /|') >>"$devel"
 rpmbuild -bb \
   --define "_topdir $ZWWM_WORK/vw-rpm" \
+  --define "packager $PACKAGER" \
   --define "vw_version ${VW_VERSION}^${VW_DATE}git${VW_REV}" \
   --define "vw_stage $VW_STAGE" \
   --define "vw_files $runtime" \

@@ -6,6 +6,7 @@ files=$ZWWM_WORK/files.list
 (cd "$ZWWM_STAGE" && find etc -type f | sort | sed 's|^|%config(noreplace) /|') >>"$files"
 rpmbuild -bb \
   --define "_topdir $ZWWM_WORK/rpm" \
+  --define "packager $PACKAGER" \
   --define "zwwm_version ${ZWWM_VERSION/-/\~}" \
   --define "zwwm_stage $ZWWM_STAGE" \
   --define "zwwm_files $files" \

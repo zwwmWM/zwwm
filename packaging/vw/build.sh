@@ -24,10 +24,14 @@ for unit in quickjs dtoa libregexp libunicode cutils; do
 done
 ar rcs "$qjs/libquickjs.a" "${objects[@]}"
 
+# CMake picks lib64 on Void, where that is only a symlink to lib.
+libdir=()
+if [[ -L /usr/lib64 ]]; then libdir=(-DCMAKE_INSTALL_LIBDIR=lib); fi
+
 "${fetch[@]}" flake "$src/flake.lock" vw "$work/vw-src"
 CC=clang CXX=clang++ cmake -S "$work/vw-src" -B "$work/vw-build" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_INSTALL_PREFIX="$prefix" \
+  -DCMAKE_INSTALL_PREFIX="$prefix" "${libdir[@]}" \
   -DZWAYLAND_ROOT="$src" \
   -DVW_WITH_LUA=OFF \
   -DVW_WITH_FACET=OFF \

@@ -41,6 +41,7 @@ for package in vw vw-dev; do
   control=$(<"$ZWWM_RECIPE/$package-control.in")
   control=${control//@VERSION@/$version}
   control=${control//@ARCH@/$arch}
+  control=${control//@PACKAGER@/$PACKAGER}
   control=${control//@SHLIBS@/$(shlibs "$root")}
   printf '%s\n' "$control" | sed 's/, $//; s/: , /: /' >"$root/DEBIAN/control"
 done

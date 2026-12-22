@@ -19,6 +19,7 @@ stdenv.mkDerivation {
     description = "Vulkan device, DMA-BUF image, and presentation helpers shared by zwwm and zterm";
     homepage = "https://github.com/zwwmWM/zwwm";
     license = lib.licenses.bsd3;
+    maintainers = import ./maintainers.nix;
     platforms = lib.platforms.linux;
   };
 }

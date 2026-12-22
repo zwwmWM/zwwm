@@ -34,6 +34,7 @@ stdenvNoCC.mkDerivation {
     description = "zwwm and vendored upstream Wayland protocol XML for third-party generators";
     homepage = "https://github.com/zwwmWM/zwwm";
     license = with lib.licenses; [ bsd3 mit ];
+    maintainers = import ./maintainers.nix;
     platforms = lib.platforms.all;
   };
 }

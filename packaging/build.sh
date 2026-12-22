@@ -12,7 +12,9 @@
 #   vw-package.sh  packages vw, built first by packaging/vw/build.sh at the revision
 #               flake.lock pins; reads VW_STAGE, VW_VERSION, VW_DATE and VW_REV
 #   package.sh  wraps the staged install; reads the ZWWM_* variables exported below
-# Every package is named <native name>-<dist>.<extension>.
+#               and PACKAGER, the maintainer every package records
+# Every package is named <native name>-<dist>.<extension>, except .xbps: xbps finds
+# packages in a repository by their native name.
 # packaging/freebsd/platform-patches is different: the build systems apply it themselves.
 set -euo pipefail
 
@@ -45,6 +47,8 @@ export ZWWM_DIST=$dist ZWWM_RECIPE=$recipe ZWWM_WORK=$work ZWWM_OUT=$out
 export ZWWM_STAGE=$work/stage
 ZWWM_VERSION=$(tr -d '[:space:]' <"$root/.version")
 export ZWWM_VERSION
+# makepkg reads PACKAGER by itself; the other recipes pass it on.
+export PACKAGER="binarylinuxx <nrw58886@gmail.com>"
 
 # The tree itself is never edited; distribution fixes live in the recipe's patches.
 # Local build trees are skipped by what they contain, not by name (build-aux is source).
@@ -80,6 +84,10 @@ bash "$recipe/package.sh"
 for package in "$out"/*; do
   name=$(basename "$package")
   case $name in
+    *.xbps)
+      mv "$package" "$final/"
+      continue
+      ;;
     *.pkg.tar.*) stem=${name%.pkg.tar.*} ;;
     *) stem=${name%.*} ;;
   esac
