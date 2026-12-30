@@ -870,6 +870,9 @@ bool PortalCapture::spawn(const std::string& executable) {
   return impl_->start_child();
 }
 
+void PortalCapture::restrict_xdg_output(std::function<bool(const zwayland::server::Client&)> allowed) {
+  if (impl_->xdg_output_manager != 0) impl_->display->restrict_global(impl_->xdg_output_manager, std::move(allowed));
+}
 const std::string& PortalCapture::last_error() const { return impl_->error; }
 void PortalCapture::toplevels_changed() { if (impl_->client != nullptr) impl_->update_toplevels(); }
 void PortalCapture::frame_presented() {

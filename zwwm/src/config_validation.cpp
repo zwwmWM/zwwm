@@ -276,6 +276,18 @@ void validate_assignment(const Assignment& assignment, ValidationContext& contex
     warn_unknown_fields(*object, fields, context, assignment.location, "mobile");
     return;
   }
+  if (assignment.key == "xwayland") {
+    const auto* object = std::get_if<Value::Object>(&assignment.value.data);
+    if (object == nullptr) {
+      context.error(assignment.location, "xwayland must be an object");
+      return;
+    }
+    if (const auto* value = find_field(*object, "zero-scaling"); value != nullptr && !is_bool(*value))
+      context.error(value->location, "xwayland.zero-scaling must be a boolean");
+    constexpr std::array<std::string_view, 1> fields = {"zero-scaling"};
+    warn_unknown_fields(*object, fields, context, assignment.location, "xwayland");
+    return;
+  }
   if (assignment.key == "overview") {
     const auto* object = std::get_if<Value::Object>(&assignment.value.data);
     if (object == nullptr) {

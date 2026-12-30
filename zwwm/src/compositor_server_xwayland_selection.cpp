@@ -17,6 +17,7 @@ XwaylandSelection* xwayland_selection_for(XwaylandRuntime* runtime, xcb_atom_t a
   if (runtime == nullptr) return nullptr;
   if (atom == runtime->clipboard_atom) return &runtime->clipboard;
   if (atom == runtime->primary_atom) return &runtime->primary;
+  if (atom == runtime->xdnd_selection) return &runtime->dnd;
   return nullptr;
 }
 
@@ -155,9 +156,12 @@ void xwayland_receive_selection(DataSourceState* source, const char* mime, int f
                     0, 0, 10, 10, 0, XCB_WINDOW_CLASS_INPUT_OUTPUT, runtime->screen->root_visual,
                     XCB_CW_EVENT_MASK, &mask);
   runtime->receives.push_back(transfer);
+  const std::string name = mime == nullptr ? "" : mime;
+  const auto target = std::ranges::find(selection->targets, name, &std::pair<std::string, xcb_atom_t>::first);
   xcb_convert_selection(runtime->connection, transfer->window, selection->atom,
-                        xwayland_mime_atom(runtime, mime == nullptr ? "" : mime),
-                        runtime->wl_selection_atom, XCB_CURRENT_TIME);
+                        target != selection->targets.end() ? target->second : xwayland_mime_atom(runtime, name),
+                        runtime->wl_selection_atom,
+                        selection == &runtime->dnd ? selection->timestamp : static_cast<xcb_timestamp_t>(XCB_CURRENT_TIME));
   xcb_flush(runtime->connection);
 }
 
@@ -177,7 +181,7 @@ void install_xwayland_source(XwaylandSelection* selection, const std::vector<std
   current = source;
   selection->source = source;
   if (previous != nullptr) delete previous;
-  if (selection->primary) send_control_selection(seat, true);
+  if (selection->primary) send_primary_selection(seat);
   else {
     auto* focused = seat->keyboard_focus == nullptr ? nullptr : seat->keyboard_focus->resource->client;
     send_selection(seat, focused);
@@ -201,7 +205,7 @@ bool handle_xwayland_selection_event(XwaylandRuntime* runtime, xcb_generic_event
       if (current == selection->source) {
         current = nullptr;
         cancel_source(selection->source);
-        if (selection->primary) send_control_selection(seat, true);
+        if (selection->primary) send_primary_selection(seat);
         else { send_selection(seat, seat->keyboard_focus == nullptr ? nullptr : seat->keyboard_focus->resource->client); send_control_selection(seat, false); }
       }
       delete selection->source;
@@ -223,12 +227,15 @@ bool handle_xwayland_selection_event(XwaylandRuntime* runtime, xcb_generic_event
                                            runtime->wl_selection_atom, XCB_ATOM_ATOM, 0, 4096);
       auto* reply = xcb_get_property_reply(runtime->connection, cookie, nullptr);
       std::vector<std::string> mimes;
+      selection->targets.clear();
       if (reply != nullptr && reply->type == XCB_ATOM_ATOM) {
         const auto* atoms = static_cast<const xcb_atom_t*>(xcb_get_property_value(reply));
         for (std::uint32_t index = 0; index < reply->value_len; ++index) {
           if (atoms[index] == runtime->targets_atom || atoms[index] == runtime->timestamp_atom) continue;
           auto mime = xwayland_atom_mime(runtime, atoms[index]);
-          if (!mime.empty() && !std::ranges::contains(mimes, mime)) mimes.push_back(std::move(mime));
+          if (mime.empty() || std::ranges::contains(mimes, mime)) continue;
+          selection->targets.emplace_back(mime, atoms[index]);
+          mimes.push_back(std::move(mime));
         }
       }
       std::free(reply);
@@ -266,12 +273,13 @@ bool handle_xwayland_selection_event(XwaylandRuntime* runtime, xcb_generic_event
   const auto* event = reinterpret_cast<xcb_selection_request_event_t*>(generic);
   auto* selection = xwayland_selection_for(runtime, event->selection);
   auto* seat = runtime->observer == nullptr ? nullptr : runtime->observer->seat;
-  auto* source = selection == nullptr || seat == nullptr ? nullptr :
+  const bool drag = selection != nullptr && selection == &runtime->dnd;
+  auto* source = selection == nullptr || seat == nullptr ? nullptr : drag ? runtime->drag_out.source :
       (selection->primary ? seat->primary_selection : seat->selection);
   const auto property = event->property == XCB_ATOM_NONE ? event->target : event->property;
   if (selection == nullptr || source == nullptr || source->xwayland_selection != nullptr ||
       (event->time != XCB_CURRENT_TIME && event->time < selection->timestamp) ||
-      seat->keyboard_focus == nullptr || seat->keyboard_focus->resource->client != runtime->client) {
+      (!drag && (seat->keyboard_focus == nullptr || seat->keyboard_focus->resource->client != runtime->client))) {
     xwayland_send_notify(runtime, *event, false);
     return true;
   }
@@ -290,6 +298,7 @@ bool handle_xwayland_selection_event(XwaylandRuntime* runtime, xcb_generic_event
     return true;
   }
   auto mime = xwayland_atom_mime(runtime, event->target);
+  if (source->resource == nullptr) { xwayland_send_notify(runtime, *event, false); return true; }
   if (!std::ranges::contains(source->mime_types, mime)) {
     const auto prefix = mime.find('/');
     const auto needle = prefix == std::string::npos ? mime : mime.substr(0, prefix);
@@ -373,7 +382,7 @@ void xwayland_reset_selections(XwaylandRuntime* runtime) {
       auto*& current = selection->primary ? seat->primary_selection : seat->selection;
       if (current == source) current = nullptr;
       cancel_source(source);
-      if (selection->primary) send_control_selection(seat, true);
+      if (selection->primary) send_primary_selection(seat);
       else {
         send_selection(seat, seat->keyboard_focus == nullptr ? nullptr :
                        seat->keyboard_focus->resource->client);
@@ -388,6 +397,7 @@ void xwayland_reset_selections(XwaylandRuntime* runtime) {
     selection->owner = XCB_WINDOW_NONE;
     selection->timestamp = XCB_CURRENT_TIME;
     selection->notify_on_focus = false;
+    selection->targets.clear();
   }
 }
 

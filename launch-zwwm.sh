@@ -42,7 +42,7 @@ session=(env -u WAYLAND_DISPLAY -u WAYLAND_DEBUG
     if [[ ! -f "$root/bld/build.ninja" ]]; then
       CC=clang CXX=clang++ meson setup "$root/bld" "$root" --buildtype=release
     fi
-    meson compile -C "$root/bld" zwwm xdg-desktop-portal-zwwm
+    meson compile -C "$root/bld" zwwm xdg-desktop-portal-zwwm zwwm-notify
     exec "$root/bld/zwwm" \
       --portal-helper "$root/bld/xdg-desktop-portal-zwwm" "$@"
   ' zwwm-launch "$root" "$@")

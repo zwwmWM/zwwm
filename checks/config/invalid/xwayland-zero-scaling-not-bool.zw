@@ -1,0 +1,2 @@
+-- expect: xwayland.zero-scaling must be a boolean
+xwayland = { zero-scaling = 2 }

@@ -402,6 +402,7 @@ compositor_args = strict_cpp
 if get_option('xwayland')
   compositor_sources += [
     'zwwm/src/compositor_server_xwayland.cpp',
+    'zwwm/src/compositor_server_xwayland_dnd.cpp',
     'zwwm/src/compositor_server_xwayland_selection.cpp',
     'zwwm/src/xwayland_spawn.cpp',
   ]
@@ -427,7 +428,7 @@ zwwm_compositor_dep = declare_dependency(
 
 pipewire = dependency('libpipewire-0.3', include_type: 'system')
 spa = dependency('libspa-0.2', include_type: 'system')
-# The portal and zwwm-screenshot draw their UI with vw (github:binarylinuxx/vw).
+# The portal, zwwm-notify and zwwm-screenshot draw their UI with vw (github:binarylinuxx/vw).
 vw_dep = dependency('vw', method: 'cmake', modules: ['vw::vw'], required: get_option('vw'))
 if vw_dep.found()
   # sd-bus: libsystemd, or basu where there is no systemd.
@@ -503,6 +504,14 @@ if vw_dep.found()
   )
 
   executable(
+    'zwwm-notify',
+    'zwwm-notify/main.cpp',
+    dependencies: [zwwm_ui_dep],
+    cpp_args: vw_cpp,
+    install: true,
+  )
+
+  executable(
     'zwwm-screenshot',
     ['zwwm-screenshot/src/clipboard.cpp', 'zwwm-screenshot/src/main.cpp'],
     include_directories: [root_inc],
@@ -521,7 +530,7 @@ zwwm = executable(
   [
     'zwwm/src/main.cpp',
     'zwwm/src/plugin_loader.cpp',
-    'zwwm/src/error_popup.cpp',
+    'zwwm/src/config_notifier.cpp',
     'zwwm/src/manager_protocol.cpp',
     'zwwm/src/client_connection_protocol.cpp',
     'zwwm/src/window_manager_protocol.cpp',
@@ -544,8 +553,6 @@ zwwm = executable(
     dependency('gbm'),
     xkbcommon,
     dependency('xcursor'),
-    dependency('fontconfig'),
-    dependency('freetype2'),
     cpp_compiler.find_library('dl'),
     zwwm_compositor_dep,
     zw_lang_dep,
@@ -577,10 +584,11 @@ zwwmctl = executable(
   install: true,
 )
 
-install_data(
+executable(
   'zwwm-session',
-  install_dir: get_option('bindir'),
-  install_mode: 'rwxr-xr-x',
+  'zwwm-session/main.cpp',
+  cpp_args: strict_cpp,
+  install: true,
 )
 
 install_data(

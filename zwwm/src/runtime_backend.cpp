@@ -723,8 +723,6 @@ struct RuntimeBackend::DrmDevice {
   std::uint32_t scanout_bit_depth = 8;
   bool async_flips = false, color_pipelines = false;
   std::unique_ptr<renderer::VulkanRenderer> renderer;
-  renderer::TextureRef error_popup_texture;
-  std::uint64_t error_popup_generation = 0;
   // Windows on hidden tags, kept only for toplevel capture.
   std::vector<DrmOutput::ShmTexture> capture_surfaces;
   std::unordered_map<std::uint64_t, DmabufTexture> dmabuf_textures;
@@ -831,10 +829,6 @@ bool RuntimeBackend::start() {
 }
 
 void RuntimeBackend::stop() {
-  if (error_timer_ >= 0) {
-    event_loop_->remove(error_timer_);
-    error_timer_ = -1;
-  }
   for (auto& device : devices_) {
     close_drm_device(*device);
   }
@@ -910,6 +904,11 @@ void RuntimeBackend::rescan_when_idle(DrmDevice& device) {
   publish_dmabuf_importer();
   for (auto& output : device.outputs) repaint(*output);
 }
+bool RuntimeBackend::shaders_available() const {
+  return std::ranges::any_of(devices_, [](const auto& device) {
+    return device->renderer != nullptr && !device->outputs.empty();
+  });
+}
 bool RuntimeBackend::rebuild_switch_shaders(std::string* error) {
   if (!prepare_config_shaders(*config_, error)) return false;
   commit_config_shaders();
@@ -935,6 +934,7 @@ bool RuntimeBackend::prepare_config_shaders(const RuntimeConfig& config, std::st
   return true;
 }
 void RuntimeBackend::commit_config_shaders() {
+  startup_shader_error_.clear();
   for (auto& device : devices_) {
     if (device->renderer == nullptr || device->outputs.empty()) continue;
     device->renderer->commit_shaders();
@@ -944,25 +944,6 @@ void RuntimeBackend::commit_config_shaders() {
 void RuntimeBackend::discard_config_shaders() {
   for (auto& device : devices_)
     if (device->renderer != nullptr) device->renderer->discard_shaders();
-}
-void RuntimeBackend::show_error(std::string message) {
-  auto popup = render_error_popup(message);
-  if (!popup) return;
-  error_popup_ = std::move(popup);
-  error_popup_visible_ = true;
-  ++error_popup_generation_;
-  if (error_timer_ < 0) error_timer_ = event_loop_->add_timer([this] { on_error_timeout(this); });
-  event_loop_->update_timer(error_timer_, 7000);
-  for (auto& device : devices_) for (auto& output : device->outputs) repaint(*output);
-}
-void RuntimeBackend::clear_error() {
-  if (!error_popup_visible_) return;
-  error_popup_visible_ = false;
-  for (auto& device : devices_) for (auto& output : device->outputs) repaint(*output);
-}
-int RuntimeBackend::on_error_timeout(void* data) {
-  static_cast<RuntimeBackend*>(data)->clear_error();
-  return 0;
 }
 void RuntimeBackend::set_input_target(CompositorServer* compositor) { input_target_ = compositor; }
 void RuntimeBackend::set_gesture_observer(GestureObserver observer, void* data) {
@@ -1018,8 +999,9 @@ bool RuntimeBackend::set_cursor_theme(const std::string& theme, std::uint32_t si
   return true;
 }
 void RuntimeBackend::set_cursor_position(std::int32_t x, std::int32_t y) {
-  cursor_x_ = x;
-  cursor_y_ = y;
+  // Our own rounded motion echoes back here; keep its sub-pixel part or slow movement is lost.
+  if (std::lround(cursor_x_) != x) cursor_x_ = x;
+  if (std::lround(cursor_y_) != y) cursor_y_ = y;
   for (auto& device : devices_) for (auto& output : device->outputs) update_cursor(*output);
 }
 
@@ -2332,19 +2314,6 @@ void RuntimeBackend::repaint(DrmOutput& card) {
   if (tiled_shadows_at)
     frame.draws.insert(frame.draws.begin() + static_cast<std::ptrdiff_t>(*tiled_shadows_at),
                        std::make_move_iterator(tiled_shadows.begin()), std::make_move_iterator(tiled_shadows.end()));
-  if (error_popup_visible_ && error_popup_) {
-    if (device.error_popup_generation != error_popup_generation_ || device.error_popup_texture == nullptr) {
-      device.error_popup_texture = device.renderer->upload(nullptr, error_popup_.pixels.data(), error_popup_.width,
-                                                           error_popup_.height, error_popup_.width);
-      device.error_popup_generation = error_popup_generation_;
-    }
-    const auto popup_x = card.output.logical_x + std::max(8, (static_cast<int>(card.output.logical_width) -
-                                                              static_cast<int>(error_popup_.width)) / 2);
-    if (device.error_popup_texture != nullptr)
-      frame.draws.push_back({std::numeric_limits<std::uint64_t>::max() - 1,
-                             {{popup_x, card.output.logical_y + 24}, {error_popup_.width, error_popup_.height}},
-                             1.0F, {1.0F, 1.0F, 1.0F, 1.0F}, device.error_popup_texture});
-  }
   renderer::FramePlan cursor_frame;
   if (cursor_visible_ && !card.hardware_cursor(output_config) && card.cursor_texture != nullptr &&
       card.cursor_width > 0 && card.cursor_height > 0) {
@@ -2361,7 +2330,7 @@ void RuntimeBackend::repaint(DrmOutput& card) {
   transform_frame(frame, output_config, physical, logical_origin);
   transform_frame(cursor_frame, output_config, physical, logical_origin);
 
-  if (!card.overview && !tag && !continue_animation && !error_popup_visible_ && cursor_frame.draws.empty() &&
+  if (!card.overview && !tag && !continue_animation && cursor_frame.draws.empty() &&
       !card.needs_modeset && monotonic_ms() - last_capture_ms_ > 2000U && try_direct_scanout(card)) {
     report_tearing(card);
     return;
@@ -2791,7 +2760,7 @@ void RuntimeBackend::add_drm_device(const char* path) {
     if (load_shader_sources(*config_, &sources, &shader_error) && device->renderer->prepare_shaders(sources))
       device->renderer->commit_shaders();
     else
-      last_error_ = shader_error.empty() ? device->renderer->last_error() : shader_error;
+      startup_shader_error_ = shader_error.empty() ? device->renderer->last_error() : shader_error;
   }
   try {
     auto* monitored = device.get();
@@ -3470,7 +3439,6 @@ void RuntimeBackend::close_drm_device(DrmDevice& device) {
   }
   if (device.vulkan != nullptr) device.vulkan->wait_idle();
   device.dmabuf_textures.clear();
-  device.error_popup_texture.reset();
   for (auto& output : device.outputs) close_drm_output(*output);
   for (auto& output : device.retired_outputs) close_drm_output(*output);
   device.outputs.clear();

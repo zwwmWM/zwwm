@@ -1,4 +1,7 @@
 #include "compositor_server_internal.hpp"
+#ifdef ZWWM_XWAYLAND
+#include "compositor_server_xwayland_internal.hpp"
+#endif
 
 #include <cursor-shape-zwayland-server.hpp>
 #include <relative-pointer-zwayland-server.hpp>
@@ -388,15 +391,14 @@ void bind_relative_pointer_manager(zwayland::server::Client* client, void* data,
 std::vector<Rect> constraint_rects(const PointerConstraint* constraint) {
   if (constraint->surface == nullptr || constraint->surface->current_buffer == nullptr) return {};
   const auto* surface = constraint->surface;
-  const auto width = surface->current_viewport.has_destination ? surface->current_viewport.destination_width :
-                     surface->current_viewport.has_source ? static_cast<int>(surface->current_viewport.width) : surface->current_buffer->width / surface->current_buffer_scale;
-  const auto height = surface->current_viewport.has_destination ? surface->current_viewport.destination_height :
-                      surface->current_viewport.has_source ? static_cast<int>(surface->current_viewport.height) : surface->current_buffer->height / surface->current_buffer_scale;
-  std::vector<Rect> base = surface->current_input_infinite ? std::vector<Rect>{{0, 0, width, height}}
+  const double scale = surface_scale(surface);
+  std::vector<Rect> base = surface->current_input_infinite ? std::vector<Rect>{surface_local_bounds(surface)}
                                                            : surface->current_input_region;
+  if (!surface->current_input_infinite) for (Rect& rect : base) rect = region_to_logical(rect, scale);
   if (!constraint->has_region) return base;
   std::vector<Rect> result;
-  for (const Rect& left : base) for (const Rect& right : constraint->region) {
+  for (const Rect& left : base) for (const Rect& client_rect : constraint->region) {
+    const Rect right = region_to_logical(client_rect, scale);
     const auto x1 = std::max(left.x, right.x), y1 = std::max(left.y, right.y);
     const auto x2 = std::min<std::int64_t>(static_cast<std::int64_t>(left.x) + left.width,
                                            static_cast<std::int64_t>(right.x) + right.width);
@@ -454,7 +456,8 @@ bool confine_to_rects(const std::vector<Rect>& rects, std::int32_t old_x, std::i
 
 void apply_cursor_hint(PointerConstraint* constraint) {
   if (!constraint->locked || !constraint->has_hint || constraint->surface == nullptr) return;
-  std::int32_t x = static_cast<int>(constraint->hint_x), y = static_cast<int>(constraint->hint_y);
+  const double scale = surface_scale(constraint->surface);
+  std::int32_t x = static_cast<int>(constraint->hint_x / scale), y = static_cast<int>(constraint->hint_y / scale);
   auto rects = constraint_rects(constraint);
   if (!point_in_rects(rects, x, y)) return;
   if (managed_surface(constraint->surface))
@@ -467,6 +470,8 @@ void apply_cursor_hint(PointerConstraint* constraint) {
   }
   constraint->x = x;
   constraint->y = y;
+  // One warp per hint: replaying it on every later unlock drags the pointer back to the same spot.
+  constraint->has_hint = false;
   sync_pointer_position(constraint->seat);
 }
 
@@ -485,11 +490,26 @@ void deactivate_constraint(PointerConstraint* constraint, bool send_event) {
   if (constraint->lifetime == protocol::ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_ONESHOT) constraint->defunct = true;
 }
 
+// Without the keyboard check, hovering a window that holds a persistent lock traps the pointer.
+bool constraint_eligible(const PointerConstraint* constraint) {
+  if (constraint->defunct || constraint->pointer == nullptr || constraint->surface == nullptr) return false;
+  const auto* seat = constraint->seat;
+  auto* top = root(constraint->surface);
+  if (top->layer_surface != nullptr || root(seat->keyboard_focus) == top) return true;
+#ifdef ZWWM_XWAYLAND
+  // Override-redirect windows never take keyboard focus themselves.
+  const auto* role = top->xwayland_surface;
+  if (role != nullptr && role->window != nullptr && role->window->override_redirect)
+    return seat->keyboard_focus != nullptr &&
+           seat->keyboard_focus->resource->client == constraint->surface->resource->client;
+#endif
+  return false;
+}
+
 void update_pointer_constraints(SeatState* seat, std::int32_t, std::int32_t) {
   if (seat == nullptr) return;
   for (auto* constraint : seat->constraints) {
-    const bool focused = !constraint->defunct && constraint->pointer != nullptr &&
-                         constraint->surface != nullptr && seat->pointer_focus == constraint->surface;
+    const bool focused = seat->pointer_focus == constraint->surface && constraint_eligible(constraint);
     if (constraint->active && !focused) { deactivate_constraint(constraint, true); continue; }
     if (!focused) continue;
     if (!constraint->active) {
@@ -679,7 +699,8 @@ void bind_seat(zwayland::server::Client* c, void* data, std::uint32_t v, std::ui
         std::int32_t x = 0, y = 0;
         surface_local_from_global(state->pointer_focus, state->pointer_x, state->pointer_y, &x, &y);
         const auto serial = state->display->next_serial();
-        protocol::wl_pointer_send_enter(*resource, serial, state->pointer_focus->resource, (x), (y));
+        const double scale = surface_scale(state->pointer_focus);
+        protocol::wl_pointer_send_enter(*resource, serial, state->pointer_focus->resource, x * scale, y * scale);
         state->pointer_enter_serials[resource] = serial;
         remember_serial(*state, &client, serial);
         if (resource->version >= 5) protocol::wl_pointer_send_frame(*resource);

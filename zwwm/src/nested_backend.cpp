@@ -331,10 +331,6 @@ bool NestedBackend::start() {
 
 void NestedBackend::stop() {
   embedded_cursors.erase(this);
-  if (error_timer_ >= 0) {
-    event_loop_->remove(error_timer_);
-    error_timer_ = -1;
-  }
   if (dmabuf_target_ != nullptr) dmabuf_target_->set_dmabuf_feedback({}, std::nullopt);
   dmabuf_target_ = nullptr;
   disarm_parent_display();
@@ -361,13 +357,14 @@ void NestedBackend::set_config(std::shared_ptr<const RuntimeConfig> config) {
   repaint_pending_ = true;
   if (renderer_ != nullptr) repaint_gpu(); else repaint();
 }
+bool NestedBackend::shaders_available() const { return renderer_ != nullptr && vk_window_ != nullptr; }
 bool NestedBackend::rebuild_switch_shaders(std::string* error) {
   if (!prepare_config_shaders(*config_, error)) return false;
   commit_config_shaders();
   return true;
 }
 bool NestedBackend::prepare_config_shaders(const RuntimeConfig& config, std::string* error) {
-  if (renderer_ == nullptr || vk_window_ == nullptr) {
+  if (!shaders_available()) {
     if (error != nullptr) *error = "nested Vulkan renderer is unavailable";
     return false;
   }
@@ -382,35 +379,12 @@ bool NestedBackend::prepare_config_shaders(const RuntimeConfig& config, std::str
 void NestedBackend::commit_config_shaders() {
   if (renderer_ == nullptr || vk_window_ == nullptr) return;
   renderer_->renderer.commit_shaders();
+  startup_shader_error_.clear();
   repaint_pending_ = true;
   repaint_gpu();
 }
 void NestedBackend::discard_config_shaders() {
   if (renderer_ != nullptr) renderer_->renderer.discard_shaders();
-}
-void NestedBackend::show_error(std::string message) {
-  auto popup = render_error_popup(message);
-  if (!popup) return;
-  error_popup_ = std::move(popup);
-  error_popup_visible_ = true;
-  error_popup_dirty_ = true;
-  ++error_popup_generation_;
-  if (error_timer_ < 0)
-    error_timer_ = event_loop_->add_timer(7000, [this] {
-      error_timer_ = -1;
-      clear_error();
-    });
-  else
-    event_loop_->update_timer(error_timer_, 7000);
-  repaint_pending_ = true;
-  if (renderer_ != nullptr) repaint_gpu(); else repaint();
-}
-void NestedBackend::clear_error() {
-  if (!error_popup_visible_) return;
-  error_popup_visible_ = false;
-  error_popup_dirty_ = true;
-  repaint_pending_ = true;
-  if (renderer_ != nullptr) repaint_gpu(); else repaint();
 }
 void NestedBackend::set_input_target(CompositorServer* compositor) {
   input_target_ = compositor;
@@ -1130,18 +1104,6 @@ void NestedBackend::repaint_gpu() {
   if (tiled_shadows_at)
     frame.draws.insert(frame.draws.begin() + static_cast<std::ptrdiff_t>(*tiled_shadows_at),
                        std::make_move_iterator(tiled_shadows.begin()), std::make_move_iterator(tiled_shadows.end()));
-  if (error_popup_visible_ && error_popup_) {
-    if (error_popup_texture_ == nullptr || uploaded_error_popup_generation_ != error_popup_generation_) {
-      error_popup_texture_ = renderer_->renderer.upload(nullptr, error_popup_.pixels.data(), error_popup_.width,
-                                                        error_popup_.height, error_popup_.width);
-      uploaded_error_popup_generation_ = error_popup_generation_;
-    }
-    const auto popup_x = std::max(8, (static_cast<int>(logical_width_) - static_cast<int>(error_popup_.width)) / 2);
-    if (error_popup_texture_ != nullptr)
-      frame.draws.push_back({std::numeric_limits<std::uint64_t>::max() - 1,
-                             {{popup_x, 24}, {error_popup_.width, error_popup_.height}},
-                             1.0F, {1.0F, 1.0F, 1.0F, 1.0F}, error_popup_texture_});
-  }
   transform_frame(frame, config_->output_for(kNestedConnector), {physical_width_, physical_height_});
   if (!renderer_->renderer.render(frame, vk_window_->target(), std::array<float, 4>{0.125F, 0.141F, 0.169F, 1.0F}) ||
       !request_parent_frame()) {
@@ -1263,13 +1225,6 @@ void NestedBackend::repaint() {
     dirty_top = 0;
     dirty_right = static_cast<int>(logical_width_);
     dirty_bottom = static_cast<int>(logical_height_);
-  }
-  if ((error_popup_visible_ || error_popup_dirty_) && error_popup_) {
-    const int popup_x = std::max(8, (static_cast<int>(logical_width_) - static_cast<int>(error_popup_.width)) / 2);
-    dirty_left = std::min(dirty_left, popup_x);
-    dirty_top = std::min(dirty_top, 24);
-    dirty_right = std::max(dirty_right, popup_x + static_cast<int>(error_popup_.width));
-    dirty_bottom = std::max(dirty_bottom, 24 + static_cast<int>(error_popup_.height));
   }
   dirty_left = std::clamp(dirty_left, 0, static_cast<int>(logical_width_)); dirty_top = std::clamp(dirty_top, 0, static_cast<int>(logical_height_));
   dirty_right = std::clamp(dirty_right, dirty_left, static_cast<int>(logical_width_)); dirty_bottom = std::clamp(dirty_bottom, dirty_top, static_cast<int>(logical_height_));
@@ -1407,11 +1362,6 @@ void NestedBackend::repaint() {
       }
     }
   }
-  if (error_popup_visible_ && error_popup_) {
-    const int popup_x = std::max(8, (static_cast<int>(logical_width_) - static_cast<int>(error_popup_.width)) / 2);
-    composite_error_popup(error_popup_, software_logical_, logical_width_, logical_height_, popup_x, 24);
-  }
-  error_popup_dirty_ = false;
   for (auto& window : windows_) window.damaged = false;
   auto* output = static_cast<std::uint32_t*>(buffer_data_);
   for (std::uint32_t y = 0; y < physical_height_; ++y) {
@@ -1787,7 +1737,7 @@ bool NestedBackend::create_gpu_surface() {
         renderer_->renderer.prepare_shaders(sources))
       renderer_->renderer.commit_shaders();
     else
-      last_error_ = shader_error.empty() ? renderer_->renderer.last_error() : shader_error;
+      startup_shader_error_ = shader_error.empty() ? renderer_->renderer.last_error() : shader_error;
   }
   if (renderer_->renderer.dmabuf_formats().empty())
     std::fputs("zwwm: nested Vulkan: DMA-BUF import is unavailable; clients fall back to wl_shm\n", stderr);
@@ -1804,8 +1754,6 @@ void NestedBackend::release_gpu_surface() {
     window.upload_texture.reset();
     window.dmabuf_texture = false;
   }
-  error_popup_texture_.reset();
-  uploaded_error_popup_generation_ = 0;
   if (renderer_ != nullptr) renderer_->renderer.shutdown();
   renderer_.reset();
   vk_window_.reset();

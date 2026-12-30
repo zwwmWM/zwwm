@@ -12,7 +12,6 @@
 #include "zwwm/animation.hpp"
 #include "zwwm/renderer/frame.hpp"
 #include "zwwm/output_capture.hpp"
-#include "zwwm/error_popup.hpp"
 #include "zwwm/unique_fd.hpp"
 
 namespace zwayland::client { class Display; struct Proxy; }
@@ -53,8 +52,10 @@ class NestedBackend {
   [[nodiscard]] bool set_cursor_theme(const std::string& theme, std::uint32_t size,
                                       std::string* error);
   void set_cursor_position(std::int32_t x, std::int32_t y);
-  void show_error(std::string message);
-  void clear_error();
+  // False while nothing renders with Vulkan, so configured shaders cannot be compiled.
+  [[nodiscard]] bool shaders_available() const;
+  // Why the configured shaders were not loaded when the renderer started; empty if they were.
+  [[nodiscard]] const std::string& startup_shader_error() const { return startup_shader_error_; }
 
  private:
   struct RegistryObserver;
@@ -96,7 +97,6 @@ class NestedBackend {
   std::shared_ptr<const RuntimeConfig> config_;
   std::unique_ptr<zwayland::client::Display> parent_display_;
   int parent_source_ = -1;
-  int error_timer_ = -1;
   zwayland::client::Proxy* registry_ = nullptr;
   zwayland::client::Proxy* compositor_ = nullptr;
   std::uint32_t compositor_version_ = 0;
@@ -141,6 +141,7 @@ class NestedBackend {
   std::unordered_map<std::uint64_t, std::uint64_t> capture_requests_;
   void store_capture_window(const ShmBufferView& buffer);
   std::string last_error_;
+  std::string startup_shader_error_;
   std::string cursor_theme_ = "default";
   std::string cursor_shape_ = "left_ptr";
   std::uint32_t cursor_size_ = 24;
@@ -153,12 +154,6 @@ class NestedBackend {
   std::uint32_t logical_width_ = 960, logical_height_ = 540;
   std::vector<std::uint32_t> software_logical_;
   std::vector<std::uint32_t> capture_pixels_;
-  ErrorPopupImage error_popup_;
-  renderer::TextureRef error_popup_texture_;
-  std::uint64_t error_popup_generation_ = 0;
-  std::uint64_t uploaded_error_popup_generation_ = 0;
-  bool error_popup_visible_ = false;
-  bool error_popup_dirty_ = false;
 };
 
 }  // namespace zwwm

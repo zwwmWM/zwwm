@@ -70,8 +70,9 @@ void deliver_touch_down(SeatState* seat, std::uint32_t time, std::int32_t id,
     if (resource->client == client) point.recipients.push_back(resource);
   auto& contact = seat->touch_points.emplace(id, std::move(point)).first->second;
   const auto serial = seat->display->next_serial();
+  const double scale = surface_scale(surface);
   for (auto* resource : contact.recipients)
-    protocol::wl_touch_send_down(*resource, serial, time, surface->resource, id, local_x, local_y);
+    protocol::wl_touch_send_down(*resource, serial, time, surface->resource, id, local_x * scale, local_y * scale);
   remember_serial(*seat, client, serial);
   pending_frame(seat, client);
 }
@@ -88,7 +89,9 @@ void deliver_touch_motion(SeatState* seat, std::uint32_t time, std::int32_t id,
   }
   std::int32_t local_x = 0, local_y = 0;
   surface_local_from_global(contact.surface, x, y, &local_x, &local_y);
-  for (auto* resource : contact.recipients) protocol::wl_touch_send_motion(*resource, time, id, local_x, local_y);
+  const double scale = surface_scale(contact.surface);
+  for (auto* resource : contact.recipients)
+    protocol::wl_touch_send_motion(*resource, time, id, local_x * scale, local_y * scale);
   pending_frame(seat, contact.client);
 }
 

@@ -28,9 +28,11 @@ enum XwaylandProperty : std::uint32_t {
 inline constexpr std::uint32_t kXwaylandWindowEvents = XCB_EVENT_MASK_FOCUS_CHANGE | XCB_EVENT_MASK_PROPERTY_CHANGE;
 
 struct XwaylandRuntime;
+// Sizes and positions are logical; client_bounds keeps the exact X11 pixels the window reported.
 struct XwaylandWindow {
   xcb_window_t id = XCB_WINDOW_NONE;
   std::uint64_t serial = 0;
+  Rect client_bounds{0, 0, 1, 1};
   std::int16_t x = 0, y = 0;
   std::uint16_t width = 1, height = 1;
   Rect requested_bounds{0, 0, 1, 1};
@@ -87,6 +89,23 @@ struct XwaylandSelection {
   DataSourceState* source = nullptr;
   bool primary = false;
   bool notify_on_focus = false;
+  // The atom each offered MIME type came from; several atoms map to the same type.
+  std::vector<std::pair<std::string, xcb_atom_t>> targets;
+};
+// X11 application dragging over Wayland surfaces.
+struct XwaylandDragIn {
+  bool active = false, released = false, proxy_mapped = false, positioned = false;
+  xcb_window_t proxy = XCB_WINDOW_NONE, source = XCB_WINDOW_NONE;
+  std::uint32_t version = 0;
+  int unmap_timer = -1;
+};
+// Wayland client dragging over X11 windows.
+struct XwaylandDragOut {
+  DataSourceState* source = nullptr;
+  xcb_window_t hovered = XCB_WINDOW_NONE, target = XCB_WINDOW_NONE, proxy = XCB_WINDOW_NONE;
+  std::uint32_t version = 0, action = 0;
+  std::int32_t x = 0, y = 0;
+  bool accepted = false, awaiting_status = false, position_pending = false, dropped = false;
 };
 struct XwaylandReceiveTransfer {
   XwaylandSelection* selection = nullptr;
@@ -133,9 +152,17 @@ struct XwaylandRuntime {
   xcb_atom_t incr_atom = XCB_ATOM_NONE; xcb_window_t wm_window = XCB_WINDOW_NONE; Observer* observer = nullptr;
   xcb_atom_t wm_state = XCB_ATOM_NONE, wm_hints = XCB_ATOM_NONE, net_frame_extents = XCB_ATOM_NONE;
   xcb_atom_t net_request_frame_extents = XCB_ATOM_NONE, net_close_window = XCB_ATOM_NONE;
+  xcb_atom_t net_wm_window_type_dnd = XCB_ATOM_NONE;
+  xcb_atom_t xdnd_selection = XCB_ATOM_NONE, xdnd_aware = XCB_ATOM_NONE, xdnd_proxy = XCB_ATOM_NONE;
+  xcb_atom_t xdnd_type_list = XCB_ATOM_NONE, xdnd_enter = XCB_ATOM_NONE, xdnd_position = XCB_ATOM_NONE;
+  xcb_atom_t xdnd_status = XCB_ATOM_NONE, xdnd_leave = XCB_ATOM_NONE, xdnd_drop = XCB_ATOM_NONE;
+  xcb_atom_t xdnd_finished = XCB_ATOM_NONE, xdnd_action_copy = XCB_ATOM_NONE;
+  xcb_atom_t xdnd_action_move = XCB_ATOM_NONE, xdnd_action_ask = XCB_ATOM_NONE;
   std::chrono::steady_clock::time_point started_at{}; std::uint32_t restart_attempts = 0;
   std::vector<pid_t> exiting_children;
-  XwaylandSelection clipboard; XwaylandSelection primary;
+  XwaylandSelection clipboard; XwaylandSelection primary; XwaylandSelection dnd;
+  XwaylandDragIn drag_in; XwaylandDragOut drag_out;
+  std::string cursor_theme; std::uint32_t cursor_size = 0;
   std::vector<XwaylandReceiveTransfer*> receives; std::vector<XwaylandSendTransfer*> sends;
   std::vector<XwaylandWindow*> windows; std::vector<XwaylandSurfaceState*> surfaces;
 
@@ -158,6 +185,10 @@ struct XwaylandRuntime {
   void close_window(XwaylandWindow* item) const;
   void focus(XwaylandWindow* item);
   void apply_geometry(XwaylandWindow* item) const;
+  double scale() const { return observer == nullptr ? 1.0 : observer->xwayland_scale; }
+  void set_root_cursor() const;
+  void set_cursor_theme(const std::string& theme, std::uint32_t size);
+  void publish_resources(bool include_dpi) const;
   void try_associate(XwaylandSurfaceState* role);
   void try_associate(XwaylandWindow* item);
   void remove_role(XwaylandSurfaceState* role);
@@ -176,6 +207,22 @@ struct XwaylandRuntime {
 };
 
 extern XwaylandRuntime* active_xwayland;
+void configure_xwayland_window(XwaylandSurfaceState* role, const Rect& bounds);
+void xwayland_scale_changed(Observer* observer);
+bool xwayland_drag_icon(const XwaylandSurfaceState* role);
+bool handle_xwayland_drag_event(XwaylandRuntime* runtime, xcb_generic_event_t* event);
+void xwayland_drag_initialize(XwaylandRuntime* runtime);
+void xwayland_drag_reset(XwaylandRuntime* runtime);
+void xwayland_drag_window_destroyed(XwaylandRuntime* runtime, xcb_window_t window);
+void xwayland_drag_source_destroyed(DataSourceState* source);
+void xwayland_drag_motion(SeatState* seat, std::uint32_t time);
+void xwayland_drag_button(SeatState* seat, bool pressed);
+void xwayland_drag_status(DataSourceState* source);
+// An action of 0 reports a failed or cancelled drop.
+void xwayland_drag_finished(DataSourceState* source, std::uint32_t action);
+void xwayland_drag_hover(SeatState* seat, SurfaceState* hit);
+bool xwayland_drag_drop(SeatState* seat, bool drop);
+std::string xwayland_atom_mime(XwaylandRuntime* runtime, xcb_atom_t atom);
 bool handle_xwayland_selection_event(XwaylandRuntime* runtime, xcb_generic_event_t* event);
 void xwayland_receive_selection(DataSourceState* source, const char* mime, int fd);
 void xwayland_wayland_selection_changed(SeatState* seat, bool primary);

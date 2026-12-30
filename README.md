@@ -152,7 +152,9 @@ Material You Quickshell shell with a native zwwm plugin.
 - [`zterm/`](zterm/README.md): GPU terminal
 - [`xdg-desktop-portal-zwwm/`](xdg-desktop-portal-zwwm/README.md): desktop portal
 - [`zwwm-screenshot/`](zwwm-screenshot/README.md): screenshots and colour picking
-- `zwwm-ui/`: [vw](https://github.com/binarylinuxx/vw) widgets shared by the portal and zwwm-screenshot
+- `zwwm-ui/`: [vw](https://github.com/binarylinuxx/vw) widgets shared by the portal, zwwm-notify and zwwm-screenshot
+- `zwwm-notify/`: shows configuration errors on screen
+- `zwwm-session/`: session launcher
 - `zwwmctl/`: command-line control
 
 Clang 19+ is the only supported compiler; GCC fixes are low priority.

@@ -230,6 +230,8 @@ class CompositorServer {
   void set_external_action_handler(ExternalActionHandler handler, void* data);
   // Keep authenticated portal dialogs above requesting applications.
   void set_portal_client(zwayland::server::Client* client);
+  [[nodiscard]] bool is_xwayland(const zwayland::server::Client& client) const;
+  void set_cursor_theme(const std::string& theme, std::uint32_t size);
   bool set_config(std::shared_ptr<const RuntimeConfig> config);
   [[nodiscard]] std::shared_ptr<const RuntimeConfig> configuration() const;
   void config_batch(bool ready);

@@ -113,6 +113,8 @@ struct Observer {
   bool camera_frame = false;
   bool restoring_scene = false;
   bool external_policy = false;
+  // X11 pixels per logical unit; 1 while Xwayland zero scaling is off.
+  double xwayland_scale = 1.0;
   bool overview = false;
   bool overview_visible = false, overview_repainting = false, overview_animating = false;
   double overview_first_tag = 0;
@@ -313,6 +315,7 @@ struct SeatState {
   bool focus_grab_transition = false;
   std::vector<DataSourceState*> data_sources;
   std::vector<DataDeviceState*> data_devices;
+  std::vector<DataDeviceState*> primary_devices;
   std::vector<DataDeviceState*> data_control_devices;
   std::vector<DataOfferState*> data_offers;
   DataSourceState* selection = nullptr;
@@ -421,7 +424,7 @@ struct OutputPowerState { Observer* observer = nullptr; zwayland::server::Resour
 struct EdgeSwipeState { SeatState* seat = nullptr; zwayland::server::Resource* resource = nullptr; std::uint32_t edges = 0; };
 
 enum class DataSourceRole { unused, selection, drag };
-enum class DataProtocol { standard, zwwm, zwlr };
+enum class DataProtocol { standard, primary, zwwm, zwlr };
 struct DataSourceState {
   SeatState* seat = nullptr;
   zwayland::server::Resource* resource = nullptr;
@@ -451,6 +454,13 @@ struct DataOfferState {
 
 SurfaceState* root(SurfaceState* surface);
 const OutputConfig& output_config(const Observer* observer, OutputId output = {});
+// Surface-local units per logical unit: the Xwayland scale for X11 windows, 1 for everything else.
+double surface_scale(const SurfaceState* surface);
+Rect surface_client_bounds(const SurfaceState* surface);
+Rect surface_local_bounds(const SurfaceState* surface);
+Rect to_client(const Rect& logical, double scale);
+Rect to_logical(const Rect& client, double scale);
+Rect region_to_logical(const Rect& client, double scale);
 void absolute_position(const SurfaceState* surface, std::int32_t* x, std::int32_t* y);
 void surface_local_from_global(const SurfaceState* surface, std::int32_t global_x, std::int32_t global_y,
                                std::int32_t* local_x, std::int32_t* local_y);
@@ -491,6 +501,7 @@ bool execute_binding(const Keybinding& binding);
 void apply_cursor_shape(SeatState* seat);
 void sync_pointer_position(SeatState* seat);
 std::vector<Rect> constraint_rects(const PointerConstraint* constraint);
+bool constraint_eligible(const PointerConstraint* constraint);
 bool confine_to_rects(const std::vector<Rect>& rects, std::int32_t old_x, std::int32_t old_y,
                       std::int32_t* x, std::int32_t* y);
 void apply_cursor_hint(PointerConstraint* constraint);
@@ -573,16 +584,22 @@ void configure_session_lock_outputs(SessionLockState* lock);
 void notify_session_lock_frame_presented(SessionLockState* lock, OutputId output);
 void selection_focus_changed(SeatState* seat, zwayland::server::Client* old_client, zwayland::server::Client* new_client);
 void bind_data_device_manager(zwayland::server::Client*, void*, std::uint32_t, std::uint32_t);
+void bind_primary_selection_manager(zwayland::server::Client*, void*, std::uint32_t, std::uint32_t);
 void bind_data_control_manager(zwayland::server::Client*, void*, std::uint32_t, std::uint32_t);
 void bind_wlr_data_control_manager(zwayland::server::Client*, void*, std::uint32_t, std::uint32_t);
 void send_source_data(DataSourceState* source, const char* mime, std::int32_t fd);
 void send_selection(SeatState* seat, zwayland::server::Client* client);
 void send_control_selection(SeatState* seat, bool primary);
+void send_primary_selection(SeatState* seat);
 void cancel_source(DataSourceState* source);
 void drag_motion(SeatState* seat, std::uint32_t time, SurfaceState* target,
                  std::int32_t x, std::int32_t y);
 void drag_button(SeatState* seat, std::uint32_t button, std::uint32_t state);
 void cancel_drag(SeatState* seat);
+void drag_target_motion(SeatState* seat, std::uint32_t time, SurfaceState* target, std::int32_t x, std::int32_t y);
+void clear_drag_target(SeatState* seat);
+void finish_drag(SeatState* seat, bool drop);
+void publish_drag_action(DataOfferState* offer);
 void drag_surface_destroyed(SeatState* seat, SurfaceState* surface);
 
 }  // namespace zwwm::detail

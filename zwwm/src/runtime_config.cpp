@@ -1206,6 +1206,16 @@ RuntimeConfigResult compile_runtime_config(const lang::Config& parsed) {
     }
   }
 
+  if (const auto* item = assignment(parsed, "xwayland"); item != nullptr) {
+    const auto* object = lang::as_object(item->value);
+    if (object == nullptr) error(result.diagnostics, item->location, "xwayland must be an object");
+    else if (const auto* value = lang::find_field(*object, "zero-scaling")) {
+      const auto* enabled = lang::as_boolean(*value);
+      if (enabled == nullptr) error(result.diagnostics, item->location, "xwayland.zero-scaling must be a boolean");
+      else mutable_config->xwayland.zero_scaling = *enabled;
+    }
+  }
+
   if (const auto* item = assignment(parsed, "overview"); item != nullptr) {
     const auto* object = lang::as_object(item->value);
     if (object == nullptr) error(result.diagnostics, item->location, "overview must be an object");

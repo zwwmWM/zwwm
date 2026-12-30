@@ -21,8 +21,10 @@ tree and `/etc/xdg/zwwm/config.zw` after a system installation.
 
 The active file is watched for changes. A successful edit is applied live. A
 failed reload keeps the previous valid configuration and displays an error
-popup. An invalid startup file uses built-in defaults and remains watched so it
-can recover after the file is fixed.
+popup on every monitor until the error is fixed. The popup is drawn by
+`zwwm-notify` as a layer surface with the namespace `zwwm-notify`. An invalid
+startup file uses built-in defaults and remains watched so it can recover after
+the file is fixed.
 
 ## Language Basics
 
@@ -863,6 +865,24 @@ to clients, as long as a client listens for that edge.
 
 `ZWWM_DRM_DEVICES` restricts the direct backend to a colon-separated list of
 DRM cards, for example `/dev/dri/card1` or a `/dev/dri/by-path/*` link.
+
+## Xwayland
+
+```zw
+xwayland = {
+  zero-scaling = true
+}
+```
+
+| Field | Default | Values |
+|---|---:|---|
+| `zero-scaling` | `true` | Renders X11 windows at the output's real pixels instead of stretching them |
+
+With `zero-scaling`, X11 apps see unscaled pixels and get `Xft.dpi` set to 96
+times the largest output scale, so toolkits that read it draw at the right size.
+Apps that ignore it look small; set `zero-scaling = false` to stretch them
+instead. With mixed scales, X11 windows are sharp on the output with the largest
+scale and scaled down on the others.
 
 ## Environment
 

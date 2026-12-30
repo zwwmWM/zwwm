@@ -11,7 +11,6 @@
 #include <functional>
 
 #include "zwwm/output.hpp"
-#include "zwwm/error_popup.hpp"
 #include "zwwm/plugin.hpp"
 #include "zwwm/renderer/frame.hpp"
 
@@ -52,8 +51,10 @@ class RuntimeBackend {
   [[nodiscard]] bool set_cursor_theme(const std::string& theme, std::uint32_t size,
                                       std::string* error);
   void set_cursor_position(std::int32_t x, std::int32_t y);
-  void show_error(std::string message);
-  void clear_error();
+  // False while nothing renders with Vulkan, so configured shaders cannot be compiled.
+  [[nodiscard]] bool shaders_available() const;
+  // Why the configured shaders were not loaded when the renderer started; empty if they were.
+  [[nodiscard]] const std::string& startup_shader_error() const { return startup_shader_error_; }
   void present(const ShmBufferView& buffer);
   [[nodiscard]] bool capture_output(OutputCapture& capture, bool overlay_cursor = false);
   [[nodiscard]] bool capture_toplevel(std::uint64_t id, OutputCapture& capture,
@@ -68,7 +69,6 @@ class RuntimeBackend {
   static int on_drm_fd(int fd, std::uint32_t mask, void* data);
   static void enable_seat(libseat* seat, void* data);
   static void disable_seat(libseat* seat, void* data);
-  static int on_error_timeout(void* data);
   static int open_restricted(const char* path, int flags, void* data);
   static void close_restricted(int fd, void* data);
 
@@ -124,7 +124,6 @@ class RuntimeBackend {
   int seat_source_ = -1;
   int udev_source_ = -1;
   int libinput_source_ = -1;
-  int error_timer_ = -1;
   std::uint64_t last_capture_ms_ = 0;
   std::unordered_map<std::uint64_t, std::uint64_t> capture_requests_;
   std::function<bool(std::uint64_t)> capture_target_alive_;
@@ -151,10 +150,8 @@ class RuntimeBackend {
   std::uint32_t cursor_size_ = 24;
   std::uint32_t output_width_ = 960;
   std::uint32_t output_height_ = 540;
-  ErrorPopupImage error_popup_;
-  std::uint64_t error_popup_generation_ = 0;
-  bool error_popup_visible_ = false;
   std::string last_error_;
+  std::string startup_shader_error_;
 };
 
 }  // namespace zwwm

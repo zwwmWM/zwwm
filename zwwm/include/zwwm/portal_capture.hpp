@@ -35,6 +35,8 @@ class PortalCapture {
 
   [[nodiscard]] bool spawn(const std::string& executable);
   [[nodiscard]] const std::string& last_error() const;
+  // Clients rejected here use wl_output alone.
+  void restrict_xdg_output(std::function<bool(const zwayland::server::Client&)> allowed);
   void toplevels_changed();
   void frame_presented();
 

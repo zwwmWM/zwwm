@@ -1,4 +1,5 @@
 #include "zwwm/compositor_server.hpp"
+#include "zwwm/config_notifier.hpp"
 #include "zwwm/manager_protocol.hpp"
 #include "zwwm/client_connection_protocol.hpp"
 #include "zwwm/window_manager_protocol.hpp"
@@ -106,7 +107,14 @@ int main(int argc, char** argv) {
   const auto& socket = display->socket_name();
   auto* event_loop = &display->event_loop();
   zwwm::CompositorServer compositor_server(display, loaded.config, event_loop);
+  zwwm::ConfigNotifier notifier(event_loop);
+  notifier.report(zwwm::ConfigProblem::config, loaded.error);
+  // Read at the first frame: on an inactive seat the renderer starts late.
+  const std::string* startup_shader_error = nullptr;
   const auto run_startup_commands = [&] {
+    if (startup_shader_error != nullptr && !startup_shader_error->empty())
+      notifier.report(zwwm::ConfigProblem::shaders, *startup_shader_error);
+    notifier.start();
     for (const auto& command : loaded.config->startup_commands) {
       std::string error;
       if (!compositor_server.dispatch_action("exec", command, &error))
@@ -145,23 +153,22 @@ int main(int argc, char** argv) {
   struct ConfigTargets {
     zwwm::CompositorServer* compositor;
     zwwm::NestedBackend* nested;
+    zwwm::ConfigNotifier* notifier;
     zwwm::RuntimeBackend* runtime = nullptr;
     zwwm::PluginLoader* plugins = nullptr;
     bool protocol_shader_config = false;
-    void show_error(const std::string& message) {
-      if (runtime != nullptr) runtime->show_error(message);
-      else nested->show_error(message);
-    }
-    void clear_error() {
-      if (runtime != nullptr) runtime->clear_error();
-      else nested->clear_error();
+    std::string reject(std::string error) {
+      if (error.empty()) error = "The configuration could not be applied";
+      notifier->report(zwwm::ConfigProblem::config, error);
+      return error;
     }
     std::string rebuild_switch_shaders() {
       std::string error;
       const bool rebuilt = runtime != nullptr ? runtime->rebuild_switch_shaders(&error)
                                               : nested->rebuild_switch_shaders(&error);
-      if (!rebuilt) show_error(error);
-      else clear_error();
+      if (!rebuilt && error.empty()) error = "The shaders could not be loaded";
+      const bool available = runtime != nullptr ? runtime->shaders_available() : nested->shaders_available();
+      if (rebuilt || available) notifier->report(zwwm::ConfigProblem::shaders, rebuilt ? std::string{} : error);
       return rebuilt ? std::string{} : error;
     }
     std::string apply_config(std::shared_ptr<const zwwm::RuntimeConfig> config) {
@@ -180,10 +187,12 @@ int main(int argc, char** argv) {
         merged->overview_master_ratio = current->overview_master_ratio;
         config = std::move(merged);
       }
-      if (!compositor->set_config(config)) return "could not apply keyboard configuration";
+      if (!compositor->set_config(config)) return reject("Could not apply the keyboard configuration");
       if (runtime != nullptr) runtime->set_config(config);
       else nested->set_config(std::move(config));
-      return rebuild_switch_shaders();
+      const auto shader_error = rebuild_switch_shaders();
+      notifier->report(zwwm::ConfigProblem::config, {});
+      return shader_error;
     }
     std::string apply_protocol_config(std::shared_ptr<const zwwm::RuntimeConfig> config) {
       std::string error;
@@ -206,15 +215,20 @@ int main(int argc, char** argv) {
       }
       compositor->config_batch(true);
       protocol_shader_config = true;
+      notifier->report(zwwm::ConfigProblem::shaders, {});
       return {};
     }
     std::string set_cursor(const std::string& theme, std::uint32_t size) {
       std::string error;
       const bool applied = runtime != nullptr ? runtime->set_cursor_theme(theme, size, &error)
                                               : nested->set_cursor_theme(theme, size, &error);
-      return applied ? std::string{} : error;
+      if (!applied) return error;
+      (void)setenv("XCURSOR_THEME", theme.c_str(), 1);
+      (void)setenv("XCURSOR_SIZE", std::to_string(size).c_str(), 1);
+      compositor->set_cursor_theme(theme, size);
+      return {};
     }
-  } config_targets{&compositor_server, &nested_backend};
+  } config_targets{&compositor_server, &nested_backend, &notifier};
   std::unique_ptr<zwwm::ConfigReloader> config_reloader;
   if (!loaded.path.empty()) {
     config_reloader = std::make_unique<zwwm::ConfigReloader>(event_loop, loaded.path, loaded.config,
@@ -222,19 +236,18 @@ int main(int argc, char** argv) {
           auto* targets = static_cast<ConfigTargets*>(data);
           std::string error;
           if (targets->plugins != nullptr && !targets->plugins->configure(config->plugin_settings, &error)) {
-            targets->show_error(error);
+            targets->reject(error);
             return false;
           }
           if (!apply_environment(*config)) {
-            targets->show_error("Could not apply the configuration environment");
+            targets->reject("Could not apply the configuration environment");
             return false;
           }
-          const auto shader_error = targets->apply_config(std::move(config));
-          if (shader_error.empty()) targets->clear_error();
+          targets->apply_config(std::move(config));
           return true;
         }, &config_targets,
         [](void* data, const std::string& message) {
-          static_cast<ConfigTargets*>(data)->show_error(message);
+          static_cast<ConfigTargets*>(data)->reject(message);
         });
     if (!config_reloader->start()) std::fprintf(stderr, "zwwm: %s\n", config_reloader->last_error().c_str());
   }
@@ -247,25 +260,18 @@ int main(int argc, char** argv) {
         [&loaded, &config_targets]() -> std::string {
           if (loaded.path.empty()) return "no configuration file is active";
           auto next = zwwm::load_runtime_config_file(loaded.path);
-          if (!next.ok()) {
-            auto error = zwwm::format_runtime_config_error(loaded.path, next.diagnostics);
-            config_targets.show_error(error);
-            return error;
-          }
+          if (!next.ok())
+            return config_targets.reject(zwwm::format_runtime_config_error(loaded.path, next.diagnostics));
           std::string plugin_error;
           if (config_targets.plugins != nullptr &&
               !config_targets.plugins->configure(next.config->plugin_settings, &plugin_error)) {
-            config_targets.show_error(plugin_error);
-            return plugin_error;
+            return config_targets.reject(plugin_error);
           }
           if (!apply_environment(*next.config)) {
-            const std::string error = "Could not apply the configuration environment";
-            config_targets.show_error(error);
-            return error;
+            return config_targets.reject("Could not apply the configuration environment");
           }
           const auto shader_error = config_targets.apply_config(next.config);
           if (!shader_error.empty()) return shader_error;
-          config_targets.clear_error();
           loaded.config = std::move(next.config);
           return {};
         }, [&config_targets]() { return config_targets.rebuild_switch_shaders(); },
@@ -307,8 +313,7 @@ int main(int argc, char** argv) {
   plugins.load(loaded.config->plugins, loaded.path);
   config_targets.plugins = &plugins;
   std::string plugin_error;
-  if (!plugins.configure(loaded.config->plugin_settings, &plugin_error))
-    std::fprintf(stderr, "zwwm: %s\n", plugin_error.c_str());
+  if (!plugins.configure(loaded.config->plugin_settings, &plugin_error)) config_targets.reject(plugin_error);
   nested_backend.set_input_target(&compositor_server);
   nested_backend.set_dmabuf_target(&compositor_server);
   const char* parent_wayland_display = std::getenv("WAYLAND_DISPLAY");
@@ -361,6 +366,8 @@ int main(int argc, char** argv) {
           false,
           [&compositor_server](zwayland::server::Client* client) { compositor_server.set_portal_client(client); });
     if (portal_capture != nullptr) {
+      portal_capture->restrict_xdg_output(
+          [&compositor_server](const zwayland::server::Client& client) { return !compositor_server.is_xwayland(client); });
       compositor_server.set_toplevel_observer([](void* data) { static_cast<zwwm::PortalCapture*>(data)->toplevels_changed(); }, portal_capture.get());
       if (!portal_capture->spawn(portal_executable)) {
         std::fprintf(stderr, "zwwm: %s\n", portal_capture->last_error().c_str());
@@ -369,7 +376,7 @@ int main(int argc, char** argv) {
       }
     }
     presentation.portal = portal_capture.get();
-    if (!loaded.error.empty()) nested_backend.show_error(loaded.error);
+    startup_shader_error = &nested_backend.startup_shader_error();
     std::printf("zwwm: using nested Wayland backend\n");
     std::printf("zwwm: listening on WAYLAND_DISPLAY=%s\n", socket.c_str());
     std::fflush(stdout);
@@ -399,7 +406,6 @@ int main(int argc, char** argv) {
       manager_protocol.reset();
       return EXIT_FAILURE;
     }
-    if (!loaded.error.empty()) drm_backend.show_error(loaded.error);
     drm_backend.set_dmabuf_target(&compositor_server);
     compositor_server.set_cursor_shape_observer(
         [](void* data, const char* name) { static_cast<zwwm::RuntimeBackend*>(data)->set_cursor_shape(name); },
@@ -451,6 +457,8 @@ int main(int argc, char** argv) {
     drm_backend.set_capture_target_probe(
         [&compositor_server](std::uint64_t key) { return compositor_server.capture_buffer_alive(key); });
     if (portal_capture != nullptr) {
+      portal_capture->restrict_xdg_output(
+          [&compositor_server](const zwayland::server::Client& client) { return !compositor_server.is_xwayland(client); });
       compositor_server.set_toplevel_observer([](void* data) { static_cast<zwwm::PortalCapture*>(data)->toplevels_changed(); }, portal_capture.get());
       if (!portal_capture->spawn(portal_executable)) {
         std::fprintf(stderr, "zwwm: %s\n", portal_capture->last_error().c_str());
@@ -459,6 +467,7 @@ int main(int argc, char** argv) {
       }
     }
     presentation.portal = portal_capture.get();
+    startup_shader_error = &drm_backend.startup_shader_error();
     std::printf("zwwm: using direct DRM backend\n");
     std::printf("zwwm: listening on WAYLAND_DISPLAY=%s\n", socket.c_str());
     std::fflush(stdout);

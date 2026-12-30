@@ -1,0 +1,1 @@
+xwayland = { zero-scaling = false }

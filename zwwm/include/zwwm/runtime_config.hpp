@@ -170,6 +170,10 @@ struct Keybinding {
   bool locked = false;  // also fires while the session is locked
 };
 
+struct XwaylandConfig {
+  bool zero_scaling = true;  // X11 windows render at the output's pixel size
+};
+
 struct MobileConfig {
   bool windows = false;  // every toplevel fills its output; dialogs are fitted and centred
   std::uint32_t edge_swipe_size = 16;
@@ -228,6 +232,7 @@ class RuntimeConfig {
   LayoutConfig layout;
   InputConfig input;
   MobileConfig mobile;
+  XwaylandConfig xwayland;
   KeyboardConfig keyboard;
   OutputConfig output;
   std::vector<std::pair<std::string, OutputConfig>> outputs;

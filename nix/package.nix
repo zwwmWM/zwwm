@@ -52,6 +52,7 @@ stdenv.mkDerivation {
       ../zwwm-session
       ../xdg-desktop-portal-zwwm
       ../zwwm-ui
+      ../zwwm-notify
       ../zwwm-screenshot
       ../zw-lang
       ../zwayland-scanner

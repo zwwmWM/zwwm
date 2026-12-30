@@ -3,6 +3,7 @@
 #include "compositor_server_xwayland_internal.hpp"
 #endif
 
+#include <primary-selection-zwayland-server.hpp>
 #include <zwwm-data-control-v1-zwayland-server.hpp>
 #include <wlr-data-control-unstable-v1-zwayland-server.hpp>
 
@@ -37,6 +38,9 @@ void data_offer_accept(zwayland::server::Client*, zwayland::server::Resource* re
                        std::uint32_t, const char* mime) {
   auto* offer = resource->data<DataOfferState>();
   offer->accepted = offered_mime(offer->source, mime);
+#ifdef ZWWM_XWAYLAND
+  xwayland_drag_status(offer->source);
+#endif
   if (offer->source == nullptr || offer->source->resource == nullptr ||
       offer->source->protocol != DataProtocol::standard) return;
   std::optional<std::string_view> target;
@@ -46,11 +50,13 @@ void data_offer_accept(zwayland::server::Client*, zwayland::server::Resource* re
 void send_source_data(DataSourceState* source, const char* mime, std::int32_t fd) {
   if (source->protocol == DataProtocol::zwwm) protocol::zwwm_data_control_source_v1_send_send(*source->resource, mime, fd);
   else if (source->protocol == DataProtocol::zwlr) protocol::zwlr_data_control_source_v1_send_send(*source->resource, mime, fd);
+  else if (source->protocol == DataProtocol::primary) protocol::zwp_primary_selection_source_v1_send_send(*source->resource, mime, fd);
   else protocol::wl_data_source_send_send(*source->resource, mime, fd);
 }
 void send_source_cancelled(DataSourceState* source) {
   if (source->protocol == DataProtocol::zwwm) protocol::zwwm_data_control_source_v1_send_cancelled(*source->resource);
   else if (source->protocol == DataProtocol::zwlr) protocol::zwlr_data_control_source_v1_send_cancelled(*source->resource);
+  else if (source->protocol == DataProtocol::primary) protocol::zwp_primary_selection_source_v1_send_cancelled(*source->resource);
   else protocol::wl_data_source_send_cancelled(*source->resource);
 }
 void data_offer_receive(zwayland::server::Client*, zwayland::server::Resource* resource, const char* mime, std::int32_t fd) {
@@ -85,6 +91,9 @@ void publish_drag_action(DataOfferState* offer) {
     offer->seat->drag_action = action;
     if (offer->source != nullptr && offer->source->resource != nullptr && offer->source->resource->version >= 3)
       protocol::wl_data_source_send_action(*offer->source->resource, action);
+#ifdef ZWWM_XWAYLAND
+    xwayland_drag_status(offer->source);
+#endif
   }
 }
 void data_offer_finish(zwayland::server::Client*, zwayland::server::Resource* resource) {
@@ -98,6 +107,9 @@ void data_offer_finish(zwayland::server::Client*, zwayland::server::Resource* re
     source->role = DataSourceRole::unused;
     if (source->resource != nullptr) protocol::wl_data_source_send_dnd_finished(*source->resource);
     for (auto* other : source->seat->data_offers) if (other->source == source) other->source = nullptr;
+#ifdef ZWWM_XWAYLAND
+    xwayland_drag_finished(source, offer->action);
+#endif
   }
 }
 void data_offer_set_actions(zwayland::server::Client*, zwayland::server::Resource* resource, std::uint32_t actions,
@@ -179,6 +191,27 @@ struct ZwlrDataControlOfferV1Handler {
     resource.destroy();
   }
 };
+struct ZwpPrimarySelectionOfferV1Handler {
+  void receive(zwayland::server::Client& client, zwayland::server::Resource& resource, std::string mime_type, int fd) {
+    data_offer_receive(&client, &resource, mime_type.c_str(), fd);
+  }
+  void destroy(zwayland::server::Client&, zwayland::server::Resource& resource) {
+    resource.destroy();
+  }
+};
+zwayland::server::Resource* make_primary_offer(DataDeviceState* device, DataSourceState* source) {
+  auto* client = device->resource->client;
+  auto* resource = client->create_resource(&protocol::zwp_primary_selection_offer_v1_interface, client->alloc_id(),
+                                           device->resource->version);
+  auto* offer = new DataOfferState{device->seat, source, resource, device->protocol};
+  device->seat->data_offers.push_back(offer);
+  resource->set_data(offer);
+  resource->set_handler(protocol::zwp_primary_selection_offer_v1_handler(ZwpPrimarySelectionOfferV1Handler{}));
+  resource->set_destroy_handler([](zwayland::server::Resource& destroyed) { data_offer_destroyed(&destroyed); });
+  protocol::zwp_primary_selection_device_v1_send_data_offer(*device->resource, resource);
+  for (const auto& mime : source->mime_types) protocol::zwp_primary_selection_offer_v1_send_offer(*resource, mime.c_str());
+  return resource;
+}
 zwayland::server::Resource* make_control_offer(DataDeviceState* device, DataSourceState* source) {
   auto* client = device->resource->client;
   const auto* interface = device->protocol == DataProtocol::zwlr ? &protocol::zwlr_data_control_offer_v1_interface : &protocol::zwwm_data_control_offer_v1_interface;
@@ -226,7 +259,19 @@ void send_control_selection(DataDeviceState* device, bool primary) {
       protocol::zwwm_data_control_device_v1_send_selection(*device->resource, offer);
   }
 }
+void send_primary_selection(SeatState* seat, zwayland::server::Client* client) {
+  if (client == nullptr) return;
+  for (auto* device : seat->primary_devices) {
+    if (device->resource->client != client) continue;
+    auto* offer = seat->primary_selection == nullptr ? nullptr : make_primary_offer(device, seat->primary_selection);
+    protocol::zwp_primary_selection_device_v1_send_selection(*device->resource, offer);
+  }
+}
 void send_control_selection(SeatState* seat, bool primary) { for (auto* device : seat->data_control_devices) send_control_selection(device, primary); }
+void send_primary_selection(SeatState* seat) {
+  send_primary_selection(seat, seat->keyboard_focus == nullptr ? nullptr : seat->keyboard_focus->resource->client);
+  send_control_selection(seat, true);
+}
 void selection_focus_changed(SeatState* seat, zwayland::server::Client* old_client,
                              zwayland::server::Client* new_client) {
   if (old_client == new_client) return;
@@ -234,9 +279,13 @@ void selection_focus_changed(SeatState* seat, zwayland::server::Client* old_clie
     deactivate_offers(seat, old_client);
     for (auto* device : seat->data_devices)
       if (device->resource->client == old_client) protocol::wl_data_device_send_selection(*device->resource, nullptr);
+    for (auto* device : seat->primary_devices)
+      if (device->resource->client == old_client)
+        protocol::zwp_primary_selection_device_v1_send_selection(*device->resource, nullptr);
     std::erase_if(seat->input_serials, [old_client](const auto& item) { return item.first == old_client; });
   }
   send_selection(seat, new_client);
+  send_primary_selection(seat, new_client);
 }
 void cancel_source(DataSourceState* source) {
   if (source == nullptr || source->cancelled) return;
@@ -245,6 +294,9 @@ void cancel_source(DataSourceState* source) {
   for (auto* offer : source->seat->data_offers)
     if (offer->source == source) offer->source = nullptr;
   if (source->resource != nullptr) send_source_cancelled(source);
+#ifdef ZWWM_XWAYLAND
+  xwayland_drag_finished(source, protocol::WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE);
+#endif
 }
 void clear_drag_target(SeatState* seat) {
   if (seat->drag_target == nullptr) return;
@@ -264,7 +316,12 @@ void clear_drag_target(SeatState* seat) {
 }
 void finish_drag(SeatState* seat, bool drop) {
   auto* source = seat->drag_source;
-  bool delivered = false;
+#ifdef ZWWM_XWAYLAND
+  const bool dropped_on_x11 = xwayland_drag_drop(seat, drop);
+#else
+  constexpr bool dropped_on_x11 = false;
+#endif
+  bool delivered = dropped_on_x11;
   if (drop && seat->drag_target != nullptr) {
     auto* client = seat->drag_target->resource->client;
     delivered = source == nullptr;
@@ -277,7 +334,7 @@ void finish_drag(SeatState* seat, bool drop) {
   }
   if (source != nullptr && source->resource != nullptr && source->resource->version >= 3 && delivered)
     protocol::wl_data_source_send_dnd_drop_performed(*source->resource);
-  const bool destination_can_finish = std::any_of(seat->data_offers.begin(), seat->data_offers.end(), [](const auto* offer) {
+  const bool destination_can_finish = dropped_on_x11 || std::any_of(seat->data_offers.begin(), seat->data_offers.end(), [](const auto* offer) {
     return offer->drag && offer->active && offer->dropped && offer->resource->version >= 3;
   });
   if (delivered && source != nullptr && !destination_can_finish) {
@@ -285,6 +342,9 @@ void finish_drag(SeatState* seat, bool drop) {
     if (source->resource != nullptr && source->resource->version >= 3)
       protocol::wl_data_source_send_dnd_finished(*source->resource);
     for (auto* offer : seat->data_offers) if (offer->source == source) offer->source = nullptr;
+#ifdef ZWWM_XWAYLAND
+    xwayland_drag_finished(source, seat->drag_action);
+#endif
   }
   if (!delivered) cancel_source(source);
   for (auto* offer : seat->data_offers) if (offer->drag && offer->active) {
@@ -311,6 +371,12 @@ void drag_motion(SeatState* seat, std::uint32_t time, SurfaceState* target, std:
     seat->drag_icon->y = seat->pointer_y;
     notify_surface(seat->drag_icon);
   }
+  drag_target_motion(seat, time, target, x, y);
+#ifdef ZWWM_XWAYLAND
+  xwayland_drag_hover(seat, target);
+#endif
+}
+void drag_target_motion(SeatState* seat, std::uint32_t time, SurfaceState* target, std::int32_t x, std::int32_t y) {
   auto* target_client = target == nullptr ? nullptr : target->resource->client;
   const bool has_device = target_client != nullptr && std::any_of(seat->data_devices.begin(), seat->data_devices.end(),
                                                                   [target_client](const auto* device) {
@@ -351,6 +417,9 @@ void data_source_destroyed(zwayland::server::Resource* resource) {
   auto* seat = source->seat;
   source->resource = nullptr;
   if (seat->drag_source == source) cancel_drag(seat);
+#ifdef ZWWM_XWAYLAND
+  xwayland_drag_source_destroyed(source);
+#endif
   for (auto* offer : seat->data_offers) if (offer->source == source) offer->source = nullptr;
   const bool clipboard = seat->selection == source;
   const bool primary = seat->primary_selection == source;
@@ -362,7 +431,7 @@ void data_source_destroyed(zwayland::server::Resource* resource) {
   }
   if (primary) {
     seat->primary_selection = nullptr;
-    send_control_selection(seat, true);
+    send_primary_selection(seat);
   }
 #ifdef ZWWM_XWAYLAND
   if (clipboard) xwayland_wayland_selection_changed(seat, false);
@@ -402,10 +471,9 @@ struct WlDataSourceHandler {
 void data_device_destroyed(zwayland::server::Resource* resource) {
   auto* device = resource->data<DataDeviceState>();
   if (device == nullptr) return;
-  if (device->protocol != DataProtocol::standard)
-    std::erase(device->seat->data_control_devices, device);
-  else
-    std::erase(device->seat->data_devices, device);
+  auto* seat = device->seat;
+  std::erase(device->protocol == DataProtocol::standard ? seat->data_devices :
+             device->protocol == DataProtocol::primary ? seat->primary_devices : seat->data_control_devices, device);
   delete device;
 }
 void data_device_start_drag(zwayland::server::Client* client, zwayland::server::Resource* resource,
@@ -447,6 +515,7 @@ void replace_selection(SeatState* seat, DataSourceState* next, bool primary, zwa
     const auto* device = resource->data<DataDeviceState>();
     if (device != nullptr && device->protocol == DataProtocol::zwlr)
       resource->post_error(protocol::ZWLR_DATA_CONTROL_DEVICE_V1_ERROR_USED_SOURCE, "data source is already in use");
+    else if (device != nullptr && device->protocol == DataProtocol::primary) return;
     else if (device != nullptr && device->protocol == DataProtocol::standard)
       resource->post_error(protocol::WL_DATA_DEVICE_ERROR_USED_SOURCE, "data source is already in use");
     else resource->client->post_error(0, "data control source is already in use");
@@ -457,7 +526,7 @@ void replace_selection(SeatState* seat, DataSourceState* next, bool primary, zwa
   current = next;
   if (next != nullptr) next->role = DataSourceRole::selection;
   if (previous != nullptr) cancel_source(previous);
-  if (primary) send_control_selection(seat, true);
+  if (primary) send_primary_selection(seat);
   else {
     zwayland::server::Client* focused = seat->keyboard_focus == nullptr ? nullptr : seat->keyboard_focus->resource->client;
     send_selection(seat, focused);
@@ -529,6 +598,61 @@ void bind_data_device_manager(zwayland::server::Client* client, void* data, std:
                                            std::min(version, kDataDeviceManagerVersion));
   resource->set_data(static_cast<SeatState*>(data));
   resource->set_handler(protocol::wl_data_device_manager_handler(WlDataDeviceManagerHandler{}));
+}
+void data_control_source_offer(zwayland::server::Client*, zwayland::server::Resource* resource, const char* mime);
+struct ZwpPrimarySelectionSourceV1Handler {
+  void offer(zwayland::server::Client& client, zwayland::server::Resource& resource, std::string mime_type) {
+    data_control_source_offer(&client, &resource, mime_type.c_str());
+  }
+  void destroy(zwayland::server::Client&, zwayland::server::Resource& resource) {
+    resource.destroy();
+  }
+};
+struct ZwpPrimarySelectionDeviceV1Handler {
+  void set_selection(zwayland::server::Client& client, zwayland::server::Resource& resource, zwayland::server::Resource* source, std::uint32_t serial) {
+    auto* seat = resource.data<DataDeviceState>()->seat;
+    if (!valid_selection_serial(*seat, &client, serial)) return;
+    replace_selection(seat, source == nullptr ? nullptr : source->data<DataSourceState>(), true, &resource);
+  }
+  void destroy(zwayland::server::Client&, zwayland::server::Resource& resource) {
+    resource.destroy();
+  }
+};
+struct ZwpPrimarySelectionDeviceManagerV1Handler {
+  void create_source(zwayland::server::Client& client, zwayland::server::Resource& manager, std::uint32_t id) {
+    auto* seat = manager.data<SeatState>();
+    auto* resource = client.create_resource(&protocol::zwp_primary_selection_source_v1_interface, id, manager.version);
+    auto* source = new DataSourceState;
+    source->seat = seat;
+    source->resource = resource;
+    source->protocol = DataProtocol::primary;
+    seat->data_sources.push_back(source);
+    resource->set_data(source);
+    resource->set_handler(protocol::zwp_primary_selection_source_v1_handler(ZwpPrimarySelectionSourceV1Handler{}));
+    resource->set_destroy_handler([](zwayland::server::Resource& destroyed) { data_source_destroyed(&destroyed); });
+  }
+  void get_device(zwayland::server::Client& client, zwayland::server::Resource& manager, std::uint32_t id, zwayland::server::Resource* seat_resource) {
+    auto* seat = manager.data<SeatState>();
+    if (seat_resource->data<SeatState>() != seat) {
+      client.post_error(0, "primary selection device requested for an unknown seat");
+      return;
+    }
+    auto* resource = client.create_resource(&protocol::zwp_primary_selection_device_v1_interface, id, manager.version);
+    seat->primary_devices.push_back(new DataDeviceState{seat, resource, DataProtocol::primary});
+    resource->set_data(seat->primary_devices.back());
+    resource->set_handler(protocol::zwp_primary_selection_device_v1_handler(ZwpPrimarySelectionDeviceV1Handler{}));
+    resource->set_destroy_handler([](zwayland::server::Resource& destroyed) { data_device_destroyed(&destroyed); });
+    if (seat->keyboard_focus != nullptr && seat->keyboard_focus->resource->client == &client)
+      send_primary_selection(seat, &client);
+  }
+  void destroy(zwayland::server::Client&, zwayland::server::Resource& resource) {
+    resource.destroy();
+  }
+};
+void bind_primary_selection_manager(zwayland::server::Client* client, void* data, std::uint32_t version, std::uint32_t id) {
+  auto* resource = client->create_resource(&protocol::zwp_primary_selection_device_manager_v1_interface, id, version);
+  resource->set_data(static_cast<SeatState*>(data));
+  resource->set_handler(protocol::zwp_primary_selection_device_manager_v1_handler(ZwpPrimarySelectionDeviceManagerV1Handler{}));
 }
 void data_control_source_offer(zwayland::server::Client*, zwayland::server::Resource* resource, const char* mime) {
   auto* source = resource->data<DataSourceState>();

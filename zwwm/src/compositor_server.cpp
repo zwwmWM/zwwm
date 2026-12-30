@@ -31,6 +31,7 @@
 #include <fractional-scale-zwayland-server.hpp>
 #include <session-lock-zwayland-server.hpp>
 #include <zwwm-tags-unstable-v1-zwayland-server.hpp>
+#include <primary-selection-zwayland-server.hpp>
 #include <zwwm-data-control-v1-zwayland-server.hpp>
 #include <wlr-data-control-unstable-v1-zwayland-server.hpp>
 #include <zwwm-layer-shell-v1-zwayland-server.hpp>
@@ -353,7 +354,6 @@ void notify_surface_tree(SurfaceState* s);
 void send_popup_configure(PopupState* popup, bool force = false,
                           std::optional<std::uint32_t> reposition_token = std::nullopt);
 void activate_popup_grab(PopupState* popup);
-Rect surface_local_bounds(const SurfaceState* surface);
 void popup_done(PopupState* popup);
 void set_keyboard_focus(SeatState* seat, SurfaceState* next);
 void refresh_layer_keyboard_focus(Observer* observer);
@@ -1125,19 +1125,8 @@ void configure_canvas_layout(Observer* observer, XdgSurfaceState* candidate) {
     role->content_bounds = assigned;
     const bool camera_only = observer->canvas_frame && role->output == observer->canvas_frame_output;
     if (changed && !camera_only && role->runtime != nullptr && role->runtime->connection != nullptr) {
-      const std::array<std::uint32_t, 4> values{
-          static_cast<std::uint32_t>(assigned.x), static_cast<std::uint32_t>(assigned.y),
-          client_content.size.width, client_content.size.height};
-      role->window->x = static_cast<std::int16_t>(assigned.x);
-      role->window->y = static_cast<std::int16_t>(assigned.y);
-      role->window->width = static_cast<std::uint16_t>(client_content.size.width);
-      role->window->height = static_cast<std::uint16_t>(client_content.size.height);
-      surface->x = assigned.x;
-      surface->y = assigned.y;
-      xcb_configure_window(role->runtime->connection, role->window->id,
-          XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y | XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT,
-          values.data());
-      xcb_flush(role->runtime->connection);
+      configure_xwayland_window(role, {assigned.x, assigned.y, static_cast<std::int32_t>(client_content.size.width),
+                                       static_cast<std::int32_t>(client_content.size.height)});
     }
     if (changed || (observer->canvas_frame && role->output == observer->canvas_frame_output))
       notify_surface_tree(surface);
@@ -1211,19 +1200,7 @@ void configure_layout(Observer* observer, XdgSurfaceState* candidate) {
       auto* window = xwayland->window;
       if (assignment_changed && window != nullptr && xwayland->runtime != nullptr &&
           xwayland->runtime->connection != nullptr) {
-        const std::array<std::uint32_t, 4> values{
-            static_cast<std::uint32_t>(assigned_content.x), static_cast<std::uint32_t>(assigned_content.y),
-            static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height)};
-        window->x = static_cast<std::int16_t>(assigned_content.x);
-        window->y = static_cast<std::int16_t>(assigned_content.y);
-        window->width = static_cast<std::uint16_t>(width);
-        window->height = static_cast<std::uint16_t>(height);
-        (*surface)->x = assigned_content.x;
-        (*surface)->y = assigned_content.y;
-        xcb_configure_window(xwayland->runtime->connection, window->id,
-            XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y | XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT,
-            values.data());
-        xcb_flush(xwayland->runtime->connection);
+        configure_xwayland_window(xwayland, assigned_content);
       }
     }
 #endif
@@ -1319,19 +1296,7 @@ void configure_layout(Observer* observer, XdgSurfaceState* candidate) {
     role->tile_bounds = bounds;
     role->content_bounds = assigned;
     if (changed && role->runtime != nullptr && role->runtime->connection != nullptr) {
-      const std::array<std::uint32_t, 4> values{
-          static_cast<std::uint32_t>(assigned.x), static_cast<std::uint32_t>(assigned.y),
-          static_cast<std::uint32_t>(assigned.width), static_cast<std::uint32_t>(assigned.height)};
-      role->window->x = static_cast<std::int16_t>(assigned.x);
-      role->window->y = static_cast<std::int16_t>(assigned.y);
-      role->window->width = static_cast<std::uint16_t>(assigned.width);
-      role->window->height = static_cast<std::uint16_t>(assigned.height);
-      surface->x = assigned.x;
-      surface->y = assigned.y;
-      xcb_configure_window(role->runtime->connection, role->window->id,
-          XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y | XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT,
-          values.data());
-      xcb_flush(role->runtime->connection);
+      configure_xwayland_window(role, assigned);
       notify_surface_tree(surface);
     }
   }
@@ -1406,13 +1371,14 @@ void describe_buffer(ShmBufferView& view, const SurfaceState* s) {
      const double source_y = viewport.has_source ? (viewport.y) * scale : 0.0;
      const double source_width = viewport.has_source ? (viewport.width) * scale : b->width;
      const double source_height = viewport.has_source ? (viewport.height) * scale : b->height;
-     view.logical_width = viewport.has_destination ? viewport.destination_width : viewport.has_source ? static_cast<int>(viewport.width) : b->width / s->current_buffer_scale;
-     view.logical_height = viewport.has_destination ? viewport.destination_height : viewport.has_source ? static_cast<int>(viewport.height) : b->height / s->current_buffer_scale;
+     const Rect logical = surface_local_bounds(s);
+     view.logical_width = logical.width;
+     view.logical_height = logical.height;
       view.source_left = static_cast<float>(source_x / b->width); view.source_top = static_cast<float>(source_y / b->height);
       view.source_right = static_cast<float>((source_x + source_width) / b->width); view.source_bottom = static_cast<float>((source_y + source_height) / b->height);
       view.opaque = b->format == protocol::WL_SHM_FORMAT_XRGB8888 || b->format == DRM_FORMAT_XRGB8888;
       if (!view.opaque && view.logical_width > 0 && view.logical_height > 0 && !s->current_opaque_region.empty()) {
-        RegionState uncovered{{Rect{0, 0, view.logical_width, view.logical_height}}};
+        RegionState uncovered{{surface_client_bounds(s)}};
         for (const Rect& rect : s->current_opaque_region) region_subtract(&uncovered, rect);
         view.opaque = uncovered.rects.empty();
       }
@@ -2435,8 +2401,9 @@ void surface_commit(zwayland::server::Client*, zwayland::server::Resource* r) {
           seat->pointer_y = sy + (*old_constraint)->y;
         }
         auto* client = s->resource->client;
+        const double scale = surface_scale(s);
         for (auto* pointer : seat->pointers) if (pointer->client == client) {
-          protocol::wl_pointer_send_motion(*pointer, timestamp_ms(), (*old_constraint)->x, (*old_constraint)->y);
+          protocol::wl_pointer_send_motion(*pointer, timestamp_ms(), (*old_constraint)->x * scale, (*old_constraint)->y * scale);
         }
         send_pointer_frame(seat, client);
         sync_pointer_position(seat);
@@ -3018,6 +2985,7 @@ void set_keyboard_focus(SeatState* seat, SurfaceState* next) {
   for (auto* resource : seat->keyboards) if (resource->client == new_client) { protocol::wl_keyboard_send_enter(*resource, serial, next->resource, std::as_bytes(keys)); entered = true; }
   if (entered) remember_serial(*seat, new_client, serial);
   send_modifiers(*seat);
+  update_pointer_constraints(seat, 0, 0);
 }
 void refresh_layer_keyboard_focus(Observer* observer) {
   if (observer == nullptr) return;
@@ -3057,8 +3025,9 @@ void set_pointer_focus(SeatState* seat, SurfaceState* next, std::int32_t x, std:
     protocol::wl_pointer_send_leave(*resource, serial, seat->pointer_focus->resource);
     seat->pointer_enter_serials.erase(resource);
   }
+  const double scale = surface_scale(next);
   if (next != nullptr) for (auto* resource : seat->pointers) if (resource->client == new_client) {
-    protocol::wl_pointer_send_enter(*resource, serial, next->resource, (x), (y));
+    protocol::wl_pointer_send_enter(*resource, serial, next->resource, x * scale, y * scale);
     seat->pointer_enter_serials[resource] = serial;
   }
   seat->pointer_focus = next;
@@ -3366,28 +3335,39 @@ std::int32_t wayland_transform(OutputTransform transform) {
     default: return protocol::WL_OUTPUT_TRANSFORM_NORMAL;
   }
 }
-void send_output(const OutputState* output, zwayland::server::Resource* resource, bool initial) {
+void send_output(const Observer* observer, const OutputState* output, zwayland::server::Resource* resource, bool initial) {
   const auto& info = output->info;
-  const auto scale = std::max(1U, (info.scale_per_mille + 999U) / 1000U);
+  auto scale = static_cast<std::int32_t>(std::max(1U, (info.scale_per_mille + 999U) / 1000U));
+  Rect area{info.logical_x, info.logical_y, static_cast<std::int32_t>(info.physical_width),
+            static_cast<std::int32_t>(info.physical_height)};
+#ifdef ZWWM_XWAYLAND
+  // One unscaled pixel space: root window and RandR modes must match X11 window coordinates.
+  if (observer != nullptr && active_xwayland != nullptr && resource->client == active_xwayland->client) {
+    area = to_client({info.logical_x, info.logical_y, static_cast<std::int32_t>(info.logical_width),
+                      static_cast<std::int32_t>(info.logical_height)}, observer->xwayland_scale);
+    if (info.transform == OutputTransform::rotate_90 || info.transform == OutputTransform::rotate_270)
+      std::swap(area.width, area.height);
+    scale = 1;
+  }
+#else
+  (void)observer;
+#endif
   if (initial && resource->version >= 4) {
     protocol::wl_output_send_name(*resource, info.connector.c_str());
     const std::string description = "zwwm " + info.connector;
     protocol::wl_output_send_description(*resource, description.c_str());
   }
-  protocol::wl_output_send_geometry(*resource, info.logical_x, info.logical_y, 600, 340,
+  protocol::wl_output_send_geometry(*resource, area.x, area.y, 600, 340,
                           protocol::WL_OUTPUT_SUBPIXEL_UNKNOWN, "zwwm", info.connector.c_str(),
                           wayland_transform(info.transform));
   protocol::wl_output_send_mode(*resource, protocol::WL_OUTPUT_MODE_CURRENT | protocol::WL_OUTPUT_MODE_PREFERRED,
-                      static_cast<std::int32_t>(info.physical_width),
-                      static_cast<std::int32_t>(info.physical_height),
-                      static_cast<std::int32_t>(info.refresh_millihz));
+                      area.width, area.height, static_cast<std::int32_t>(info.refresh_millihz));
   if (resource->version >= 2) {
-    protocol::wl_output_send_scale(*resource, static_cast<std::int32_t>(scale));
+    protocol::wl_output_send_scale(*resource, scale);
     protocol::wl_output_send_done(*resource);
   }
 }
-void bind_output_state(zwayland::server::Client* c, void* data, std::uint32_t v, std::uint32_t id) {
-  auto* output = static_cast<OutputState*>(data);
+void bind_output_state(zwayland::server::Client* c, const Observer* observer, OutputState* output, std::uint32_t v, std::uint32_t id) {
   if (output == nullptr || output->retired) return;
   auto* resource = c->create_resource(&protocol::wl_output_interface, id, std::min(v, kOutputVersion));
   struct WlOutputOutputImplHandler {
@@ -3402,7 +3382,7 @@ void bind_output_state(zwayland::server::Client* c, void* data, std::uint32_t v,
     auto* state = destroyed.data<OutputState>();
     if (state != nullptr) std::erase(state->resources, &destroyed);
   });
-  send_output(output, resource, true);
+  send_output(observer, output, resource, true);
 }
 void bind_comp(zwayland::server::Client* c, void* d, std::uint32_t v, std::uint32_t id) {
   auto* r = c->create_resource(&protocol::wl_compositor_interface, id, std::min(v, kCompositorVersion));
@@ -3488,7 +3468,7 @@ using namespace detail;
 struct CompositorServer::Impl {
   std::uint32_t compositor = 0, shm = 0, wm = 0, dialog_manager = 0, decoration_manager = 0, cursor_shape_manager = 0,
                 pointer_constraints = 0, relative_pointer_manager = 0, seat = 0, sub = 0, dmabuf = 0,
-                data_device_manager = 0, data_control_manager = 0, wlr_data_control_manager = 0,
+                data_device_manager = 0, primary_selection_manager = 0, data_control_manager = 0, wlr_data_control_manager = 0,
                 session_lock_manager = 0, tags_manager = 0;
   std::shared_ptr<const RuntimeConfig> config;
   Observer observer;
@@ -3591,6 +3571,11 @@ CompositorServer::CompositorServer(zwayland::server::Display* d, std::shared_ptr
       [data = &impl_->seat_state](zwayland::server::Client& client, std::uint32_t bound_version, std::uint32_t id) {
         bind_data_device_manager(&client, data, bound_version, id);
       });
+  impl_->primary_selection_manager = d->add_global(
+      &protocol::zwp_primary_selection_device_manager_v1_interface, 1,
+      [data = &impl_->seat_state](zwayland::server::Client& client, std::uint32_t bound_version, std::uint32_t id) {
+        bind_primary_selection_manager(&client, data, bound_version, id);
+      });
   impl_->data_control_manager = d->add_global(
       &protocol::zwwm_data_control_manager_v1_interface, 1,
       [data = &impl_->seat_state](zwayland::server::Client& client, std::uint32_t bound_version, std::uint32_t id) {
@@ -3609,9 +3594,11 @@ CompositorServer::~CompositorServer() {
   while (!impl_->seat_state.data_control_devices.empty())
     impl_->seat_state.data_control_devices.back()->resource->destroy();
   while (!impl_->seat_state.data_devices.empty()) impl_->seat_state.data_devices.back()->resource->destroy();
+  while (!impl_->seat_state.primary_devices.empty()) impl_->seat_state.primary_devices.back()->resource->destroy();
   while (!impl_->seat_state.data_sources.empty()) impl_->seat_state.data_sources.back()->resource->destroy();
   for (std::uint32_t global :
        {impl_->dmabuf, impl_->wlr_data_control_manager, impl_->data_control_manager, impl_->data_device_manager,
+        impl_->primary_selection_manager,
         impl_->sub, impl_->seat, impl_->pointer_constraints, impl_->cursor_shape_manager, impl_->decoration_manager,
         impl_->tags_manager, impl_->dialog_manager, impl_->wm, impl_->shm, impl_->compositor})
     if (global != 0) impl_->seat_state.display.display->destroy_global(global);
@@ -3655,6 +3642,22 @@ void CompositorServer::set_external_action_handler(ExternalActionHandler handler
 void CompositorServer::set_portal_client(zwayland::server::Client* client) {
   impl_->observer.portal_pid = -1;
   if (client != nullptr) impl_->observer.portal_pid = client->pid();
+}
+bool CompositorServer::is_xwayland(const zwayland::server::Client& client) const {
+#ifdef ZWWM_XWAYLAND
+  return active_xwayland != nullptr && active_xwayland->client == &client;
+#else
+  (void)client;
+  return false;
+#endif
+}
+void CompositorServer::set_cursor_theme(const std::string& theme, std::uint32_t size) {
+#ifdef ZWWM_XWAYLAND
+  if (active_xwayland != nullptr) active_xwayland->set_cursor_theme(theme, size);
+#else
+  (void)theme;
+  (void)size;
+#endif
 }
 std::shared_ptr<const RuntimeConfig> CompositorServer::configuration() const { return impl_->config; }
 void CompositorServer::set_external_policy(bool enabled) {
@@ -3778,6 +3781,15 @@ void CompositorServer::set_outputs(std::vector<OutputInfo> outputs) {
   std::stable_sort(outputs.begin(), outputs.end(), [](const OutputInfo& left, const OutputInfo& right) {
     return left.connector < right.connector;
   });
+#ifdef ZWWM_XWAYLAND
+  const double previous_xwayland_scale = impl_->observer.xwayland_scale;
+  if (!outputs.empty()) {
+    std::uint32_t per_mille = 1000;
+    if (impl_->config->xwayland.zero_scaling)
+      for (const auto& info : outputs) per_mille = std::max(per_mille, info.scale_per_mille);
+    impl_->observer.xwayland_scale = per_mille / 1000.0;
+  }
+#endif
   std::vector<std::pair<OutputId, std::array<std::int32_t, 2>>> previous_origins;
   for (const auto& output : impl_->outputs)
     previous_origins.push_back({output->info.id, {output->info.logical_x, output->info.logical_y}});
@@ -3833,7 +3845,7 @@ void CompositorServer::set_outputs(std::vector<OutputInfo> outputs) {
       (*found)->info = info;
       const bool tearing_changed = old.tearing_allowed != info.tearing_allowed || old.async_flips != info.async_flips;
       if (color_changed) hdr_output_changed(&impl_->observer, found->get());
-      for (auto* resource : (*found)->resources) send_output(found->get(), resource, false);
+      for (auto* resource : (*found)->resources) send_output(&impl_->observer, found->get(), resource, false);
       if (tearing_changed) tearing_output_changed(&impl_->observer);
       continue;
     }
@@ -3841,8 +3853,9 @@ void CompositorServer::set_outputs(std::vector<OutputInfo> outputs) {
     output->info = info;
     output->global = impl_->seat_state.display->add_global(
         &protocol::wl_output_interface, kOutputVersion,
-        [data = output.get()](zwayland::server::Client& client, std::uint32_t bound_version, std::uint32_t id) {
-          bind_output_state(&client, data, bound_version, id);
+        [data = output.get(), observer = &impl_->observer](zwayland::server::Client& client, std::uint32_t bound_version,
+                                                           std::uint32_t id) {
+          bind_output_state(&client, observer, data, bound_version, id);
         });
     impl_->outputs.push_back(std::move(output));
   }
@@ -4018,6 +4031,9 @@ void CompositorServer::set_outputs(std::vector<OutputInfo> outputs) {
     impl_->observer.output_width = right;
     impl_->observer.output_height = bottom;
   }
+#ifdef ZWWM_XWAYLAND
+  if (impl_->observer.xwayland_scale != previous_xwayland_scale) xwayland_scale_changed(&impl_->observer);
+#endif
   configure_layout(&impl_->observer);
   if (impl_->observer.event_callback != nullptr) impl_->observer.event_callback(impl_->observer.event_data, "output");
 }
@@ -4740,7 +4756,7 @@ bool opaque_content(const SurfaceState* surface) {
   if (surface->current_opaque_region.empty()) return false;
   const auto* x = surface->xdg_surface;
   RegionState uncovered{{x != nullptr && x->window_geometry.width > 0 && x->window_geometry.height > 0
-                             ? x->window_geometry : surface_local_bounds(surface)}};
+                             ? x->window_geometry : surface_client_bounds(surface)}};
   for (const auto& rect : surface->current_opaque_region) region_subtract(&uncovered, rect);
   return uncovered.rects.empty();
 }
@@ -4820,7 +4836,35 @@ void CompositorServer::notify_frame_presented(OutputId output, std::uint64_t nex
   if (impl_->observer.presentation_callback != nullptr) impl_->observer.presentation_callback(impl_->observer.presentation_data);
 }
 namespace detail {
+double surface_scale(const SurfaceState* surface) {
+#ifdef ZWWM_XWAYLAND
+  const auto* top = root(const_cast<SurfaceState*>(surface));
+  if (top != nullptr && top->xwayland_surface != nullptr && top->observer != nullptr) return top->observer->xwayland_scale;
+#else
+  (void)surface;
+#endif
+  return 1.0;
+}
+Rect to_client(const Rect& logical, double scale) {
+  if (scale == 1.0) return logical;
+  const auto length = [scale](std::int32_t value) {
+    return value <= 0 ? value : std::max(1, static_cast<std::int32_t>(std::lround(value * scale)));
+  };
+  return {static_cast<std::int32_t>(std::lround(logical.x * scale)), static_cast<std::int32_t>(std::lround(logical.y * scale)),
+          length(logical.width), length(logical.height)};
+}
+Rect to_logical(const Rect& client, double scale) { return to_client(client, 1.0 / scale); }
+// Rounds edges rather than sizes, so neighbouring region rectangles keep touching.
+Rect region_to_logical(const Rect& client, double scale) {
+  if (scale == 1.0) return client;
+  const auto edge = [scale](double value) { return static_cast<std::int32_t>(std::lround(value / scale)); };
+  const auto x = edge(client.x), y = edge(client.y);
+  return {x, y, edge(static_cast<double>(client.x) + client.width) - x, edge(static_cast<double>(client.y) + client.height) - y};
+}
 Rect surface_local_bounds(const SurfaceState* surface) {
+  return to_logical(surface_client_bounds(surface), surface_scale(surface));
+}
+Rect surface_client_bounds(const SurfaceState* surface) {
   if (surface == nullptr || surface->current_buffer == nullptr) return {0, 0, 0, 0};
   const auto& viewport = surface->current_viewport;
   return {0, 0,
@@ -4938,8 +4982,10 @@ bool accepts_input(const SurfaceState* surface, std::int32_t global_x, std::int3
   std::int32_t local_x = 0, local_y = 0;
   surface_local_from_global(surface, global_x, global_y, &local_x, &local_y);
   if (surface->current_input_infinite) return true;
+  const double scale = surface_scale(surface);
   return std::any_of(surface->current_input_region.begin(), surface->current_input_region.end(),
-                     [local_x, local_y](const Rect& rect) {
+                     [local_x, local_y, scale](const Rect& client_rect) {
+    const Rect rect = region_to_logical(client_rect, scale);
     return local_x >= rect.x && local_y >= rect.y && local_x < rect.x + rect.width && local_y < rect.y + rect.height;
   });
 }
@@ -5009,7 +5055,8 @@ SurfaceState* surface_at_global(const Observer* observer, std::int32_t x, std::i
       bool floating = mapped && xdg->floating && !fullscreen;
 #ifdef ZWWM_XWAYLAND
       auto* xwayland = surface->xwayland_surface;
-      if (!mapped && xwayland != nullptr && !xwayland->hidden && xwayland->window != nullptr && xwayland->window->mapped) {
+      if (!mapped && xwayland != nullptr && !xwayland->hidden && xwayland->window != nullptr && xwayland->window->mapped &&
+          !xwayland_drag_icon(xwayland)) {
         const auto* assigned_output = output_state(const_cast<Observer*>(observer), xwayland->output);
         mapped = assigned_output != nullptr && xwayland->tag == assigned_output->active_tag;
         fullscreen = mapped && xwayland->fullscreen;
@@ -5085,6 +5132,9 @@ void route_pointer_motion(SeatState* seat, std::uint32_t time, SurfaceState* hit
     sync_pointer_position(seat);
     return;
   }
+#ifdef ZWWM_XWAYLAND
+  xwayland_drag_motion(seat, time);
+#endif
   SurfaceState* next = seat->pointer_grab != nullptr ? seat->pointer_grab : seat->hit_target;
   if (seat->popup_grab != nullptr && !seat->popup_grab->dismissed && seat->popup_grab->xdg != nullptr) {
     auto* root_popup = popup_chain_root(seat->popup_grab);
@@ -5094,7 +5144,7 @@ void route_pointer_motion(SeatState* seat, std::uint32_t time, SurfaceState* hit
   // Entering a surface with a pending lock: start at its hint so the client sees no jump.
   if (next != nullptr && seat->pointer_focus != next && active_constraint(seat) == nullptr)
     for (auto* pending : seat->constraints)
-      if (pending->surface == next && pending->locked && !pending->defunct && pending->pointer != nullptr) apply_cursor_hint(pending);
+      if (pending->surface == next && pending->locked && constraint_eligible(pending)) apply_cursor_hint(pending);
   std::int32_t next_x = 0, next_y = 0;
   if (next != nullptr && managed_surface(next)) surface_local_from_global(next, seat->pointer_x, seat->pointer_y, &next_x, &next_y);
   else if (next != nullptr) { absolute_position(next, &next_x, &next_y); next_x = seat->pointer_x - next_x; next_y = seat->pointer_y - next_y; }
@@ -5129,7 +5179,9 @@ void route_pointer_motion(SeatState* seat, std::uint32_t time, SurfaceState* hit
         surface_global_from_local(next, next_x, next_y, &seat->pointer_x, &seat->pointer_y);
     }
     auto* client = next->resource->client;
-    for (auto* resource : seat->pointers) if (resource->client == client) protocol::wl_pointer_send_motion(*resource, time, (next_x), (next_y));
+    const double scale = surface_scale(next);
+    for (auto* resource : seat->pointers) if (resource->client == client)
+      protocol::wl_pointer_send_motion(*resource, time, next_x * scale, next_y * scale);
     send_pointer_frame(seat, client);
   }
   sync_pointer_position(seat);
@@ -5452,7 +5504,9 @@ void CompositorServer::pointer_motion_global(std::uint32_t time, std::int32_t x,
       pointer_leave();
       return;
     }
-    route_pointer_motion(&impl_->seat_state, time, constraint->surface, constraint->x, constraint->y, std::nullopt);
+    std::int32_t local_x = 0, local_y = 0;
+    surface_local_from_global(constraint->surface, x, y, &local_x, &local_y);
+    route_pointer_motion(&impl_->seat_state, time, constraint->surface, local_x, local_y, std::nullopt);
     return;
   }
   std::int32_t local_x = 0, local_y = 0;
@@ -5484,6 +5538,9 @@ void CompositorServer::pointer_leave() {
   auto& seat = impl_->seat_state;
   seat.hit_target = nullptr;
   if (seat.drag_origin != nullptr) drag_motion(&seat, 0, nullptr, 0, 0);
+#ifdef ZWWM_XWAYLAND
+  xwayland_drag_motion(&seat, 0);
+#endif
   if (auto* constraint = active_constraint(&seat); constraint != nullptr) deactivate_constraint(constraint, true);
   if (seat.popup_grab == nullptr && seat.pointer_grab == nullptr) set_pointer_focus(&seat, nullptr, 0, 0);
 }
@@ -5491,6 +5548,9 @@ void CompositorServer::pointer_button(std::uint32_t time, std::uint32_t button, 
   auto& seat = impl_->seat_state;
   if (state != protocol::WL_POINTER_BUTTON_STATE_PRESSED && state != protocol::WL_POINTER_BUTTON_STATE_RELEASED) return;
   idle_activity(&seat);
+#ifdef ZWWM_XWAYLAND
+  xwayland_drag_button(&seat, state == protocol::WL_POINTER_BUTTON_STATE_PRESSED);
+#endif
   if (seat.focus_grab != nullptr && state == protocol::WL_POINTER_BUTTON_STATE_PRESSED &&
       !focus_grab_contains(&seat, seat.hit_target)) {
     dismiss_focus_grab(&seat, protocol::ZWWM_FOCUS_GRAB_V1_REASON_OUTSIDE);

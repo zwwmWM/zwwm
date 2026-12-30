@@ -12,8 +12,6 @@ pkg_check_modules(LIBINPUT REQUIRED IMPORTED_TARGET libinput)
 pkg_check_modules(GBM REQUIRED IMPORTED_TARGET gbm)
 pkg_check_modules(XKBCOMMON REQUIRED IMPORTED_TARGET xkbcommon)
 pkg_check_modules(XCURSOR REQUIRED IMPORTED_TARGET xcursor)
-pkg_check_modules(FONTCONFIG REQUIRED IMPORTED_TARGET fontconfig)
-pkg_check_modules(FREETYPE REQUIRED IMPORTED_TARGET freetype2)
 if(XWAYLAND_ENABLE)
   pkg_check_modules(XCB REQUIRED IMPORTED_TARGET xcb)
   pkg_check_modules(XCB_COMPOSITE REQUIRED IMPORTED_TARGET xcb-composite)
@@ -85,6 +83,7 @@ target_link_libraries(zwwm_compositor PUBLIC zwayland-server PkgConfig::XKBCOMMO
 if(XWAYLAND_ENABLE)
   target_sources(zwwm_compositor PRIVATE
     src/compositor_server_xwayland.cpp
+    src/compositor_server_xwayland_dnd.cpp
     src/compositor_server_xwayland_selection.cpp
     src/xwayland_spawn.cpp
   )
@@ -94,7 +93,7 @@ endif()
 target_compile_options(zwwm_compositor PRIVATE -Wall -Wextra -Wpedantic -Werror)
 zwwm_freebsd_patch(zwwm_compositor)
 
-add_executable(zwwm src/main.cpp src/plugin_loader.cpp src/error_popup.cpp src/manager_protocol.cpp src/nested_backend.cpp src/runtime_backend.cpp src/portal_capture.cpp)
+add_executable(zwwm src/main.cpp src/plugin_loader.cpp src/config_notifier.cpp src/manager_protocol.cpp src/nested_backend.cpp src/runtime_backend.cpp src/portal_capture.cpp)
 target_sources(zwwm PRIVATE src/nested_backend_touch.cpp)
 target_sources(zwwm PRIVATE src/window_manager_protocol.cpp)
 target_sources(zwwm PRIVATE src/layout_manager_protocol.cpp)
@@ -111,8 +110,6 @@ target_link_libraries(zwwm PRIVATE
   PkgConfig::GBM
   PkgConfig::XKBCOMMON
   PkgConfig::XCURSOR
-  PkgConfig::FONTCONFIG
-  PkgConfig::FREETYPE
   zwwm_compositor
   zwwm::lang
   zwwm::runtime_config
@@ -124,7 +121,7 @@ target_link_libraries(zwwm PRIVATE
 )
 target_compile_options(zwwm PRIVATE -Wall -Wextra -Wpedantic -Werror)
 if(TARGET xdg-desktop-portal-zwwm)
-  add_dependencies(zwwm xdg-desktop-portal-zwwm)
+  add_dependencies(zwwm xdg-desktop-portal-zwwm zwwm-notify)
 endif()
 target_compile_definitions(zwwm PRIVATE
   ZWWM_PORTAL_EXECUTABLE="xdg-desktop-portal-zwwm"
@@ -138,7 +135,6 @@ target_include_directories(zwwm-demo-plugin PRIVATE include)
 target_compile_options(zwwm-demo-plugin PRIVATE -Wall -Wextra -Wpedantic -Werror)
 install(TARGETS zwwm-demo-plugin LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}/zwwm/plugins")
 install(FILES include/zwwm/plugin.hpp DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/zwwm")
-install(PROGRAMS "${CMAKE_SOURCE_DIR}/zwwm-session" DESTINATION "${CMAKE_INSTALL_BINDIR}")
 install(PROGRAMS tools/zwwm-migrate-config DESTINATION "${CMAKE_INSTALL_BINDIR}")
 install(FILES data/config.zw DESTINATION "${CMAKE_INSTALL_FULL_SYSCONFDIR}/xdg/zwwm")
 install(FILES data/background.png DESTINATION "${CMAKE_INSTALL_FULL_SYSCONFDIR}/xdg/zwwm/background")

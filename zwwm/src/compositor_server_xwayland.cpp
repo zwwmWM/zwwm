@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <cmath>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
@@ -12,6 +13,7 @@
 #include <signal.h>
 #include <span>
 #include <string>
+#include <string_view>
 #include <sys/socket.h>
 #include <sys/epoll.h>
 #include <sys/wait.h>
@@ -29,6 +31,15 @@ constexpr std::uint32_t kRestartDelayMs = 250;
 constexpr auto kStableUptime = std::chrono::seconds(30);
 constexpr std::uint32_t kWmStateWithdrawn = 0;
 constexpr std::uint32_t kWmStateNormal = 1;
+
+void set_client_bounds(XwaylandWindow* item, const Rect& client, double scale) {
+  const Rect logical = to_logical(client, scale);
+  item->client_bounds = client;
+  item->x = static_cast<std::int16_t>(logical.x);
+  item->y = static_cast<std::int16_t>(logical.y);
+  item->width = static_cast<std::uint16_t>(logical.width);
+  item->height = static_cast<std::uint16_t>(logical.height);
+}
 
 }  // namespace
 
@@ -57,9 +68,9 @@ bool XwaylandRuntime::is_own(xcb_window_t id) const {
 XwaylandWindow* XwaylandRuntime::track(xcb_window_t id, std::int16_t x, std::int16_t y, std::uint16_t width,
                                        std::uint16_t height, bool override_redirect) {
     auto* item = new XwaylandWindow;
-    item->id = id; item->x = x; item->y = y;
-    item->width = width; item->height = height;
-    item->requested_bounds = {x, y, width, height};
+    item->id = id;
+    set_client_bounds(item, {x, y, width, height}, scale());
+    item->requested_bounds = {item->x, item->y, item->width, item->height};
     item->override_redirect = override_redirect;
     item->dirty = xprop_all;
     windows.push_back(item);
@@ -69,6 +80,7 @@ XwaylandWindow* XwaylandRuntime::track(xcb_window_t id, std::int16_t x, std::int
 
 void XwaylandRuntime::forget(XwaylandWindow* item) {
     if (item == nullptr) return;
+    xwayland_drag_window_destroyed(this, item->id);
     if (auto* role = item->surface; role != nullptr) {
       detach_xwayland_role(role);
       notify_surface(role->surface);
@@ -220,18 +232,16 @@ void XwaylandRuntime::read_window_properties(XwaylandWindow* item, std::uint32_t
         constexpr std::uint32_t max_size = 1U << 5U;
         constexpr std::uint32_t base_size = 1U << 8U;
         item->position_specified |= (values[0] & (user_position | program_position)) != 0;
-        if ((values[0] & min_size) != 0) {
-          item->min_width = static_cast<std::int32_t>(values[5]);
-          item->min_height = static_cast<std::int32_t>(values[6]);
-        }
-        if ((values[0] & max_size) != 0) {
-          item->max_width = static_cast<std::int32_t>(values[7]);
-          item->max_height = static_cast<std::int32_t>(values[8]);
-        }
-        if ((values[0] & base_size) != 0 && reply->value_len >= 17) {
-          item->base_width = static_cast<std::int32_t>(values[15]);
-          item->base_height = static_cast<std::int32_t>(values[16]);
-        }
+        const auto read_size = [&](std::size_t index, std::int32_t& width, std::int32_t& height) {
+          const Rect size = to_logical({0, 0, static_cast<std::int32_t>(values[index]),
+                                        static_cast<std::int32_t>(values[index + 1])}, scale());
+          width = size.width;
+          height = size.height;
+        };
+        if ((values[0] & min_size) != 0) read_size(5, item->min_width, item->min_height);
+        if ((values[0] & max_size) != 0) read_size(7, item->max_width, item->max_height);
+        if ((values[0] & base_size) != 0 && reply->value_len >= 17)
+          read_size(15, item->base_width, item->base_height);
       }
     }
     if (const auto reply = collect(xprop_hints, hints_cookie); (fields & xprop_hints) != 0) {
@@ -269,7 +279,7 @@ bool XwaylandRuntime::automatic_floating(const XwaylandWindow* item) const {
         net_wm_window_type_dialog, net_wm_window_type_splash, net_wm_window_type_toolbar,
         net_wm_window_type_utility, net_wm_window_type_tooltip, net_wm_window_type_popup_menu,
         net_wm_window_type_dock, net_wm_window_type_dropdown_menu, net_wm_window_type_menu,
-        kde_net_wm_window_type_override};
+        kde_net_wm_window_type_override, net_wm_window_type_dnd};
     const bool floating_type = std::any_of(item->window_types.begin(), item->window_types.end(),
         [&](xcb_atom_t type) { return std::ranges::contains(floating_types, type); });
     const bool floating_role = item->window_role.find("task_dialog") != std::string::npos ||
@@ -406,7 +416,7 @@ void XwaylandRuntime::remove_role(XwaylandSurfaceState* role) {
   }
 
 void XwaylandRuntime::process_event(xcb_generic_event_t* generic) {
-    if (handle_xwayland_selection_event(this, generic)) return;
+    if (handle_xwayland_drag_event(this, generic) || handle_xwayland_selection_event(this, generic)) return;
     const auto type = generic->response_type & 0x7fU;
     switch (type) {
       case XCB_CREATE_NOTIFY: {
@@ -484,10 +494,11 @@ void XwaylandRuntime::process_event(xcb_generic_event_t* generic) {
         if (item != nullptr) {
           if ((event->value_mask & (XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y)) != 0)
             item->position_specified = true;
-          if ((event->value_mask & XCB_CONFIG_WINDOW_X) != 0) item->requested_bounds.x = event->x;
-          if ((event->value_mask & XCB_CONFIG_WINDOW_Y) != 0) item->requested_bounds.y = event->y;
-          if ((event->value_mask & XCB_CONFIG_WINDOW_WIDTH) != 0) item->requested_bounds.width = event->width;
-          if ((event->value_mask & XCB_CONFIG_WINDOW_HEIGHT) != 0) item->requested_bounds.height = event->height;
+          const Rect requested = to_logical({event->x, event->y, event->width, event->height}, scale());
+          if ((event->value_mask & XCB_CONFIG_WINDOW_X) != 0) item->requested_bounds.x = requested.x;
+          if ((event->value_mask & XCB_CONFIG_WINDOW_Y) != 0) item->requested_bounds.y = requested.y;
+          if ((event->value_mask & XCB_CONFIG_WINDOW_WIDTH) != 0) item->requested_bounds.width = requested.width;
+          if ((event->value_mask & XCB_CONFIG_WINDOW_HEIGHT) != 0) item->requested_bounds.height = requested.height;
           if (reclassify(item) && item->mapped && role != nullptr && role->surface != nullptr) {
             publish_state(role);
             configure_layout(role->surface->observer, nullptr);
@@ -495,11 +506,10 @@ void XwaylandRuntime::process_event(xcb_generic_event_t* generic) {
         }
         if (item != nullptr && item->mapped && !item->override_redirect && role != nullptr &&
             (!role->floating || role->fullscreen)) {
+          const Rect assigned = to_client(role->content_bounds, scale());
           const std::array<std::uint32_t, 4> values{
-              static_cast<std::uint32_t>(role->content_bounds.x),
-              static_cast<std::uint32_t>(role->content_bounds.y),
-              static_cast<std::uint32_t>(role->content_bounds.width),
-              static_cast<std::uint32_t>(role->content_bounds.height)};
+              static_cast<std::uint32_t>(assigned.x), static_cast<std::uint32_t>(assigned.y),
+              static_cast<std::uint32_t>(assigned.width), static_cast<std::uint32_t>(assigned.height)};
           xcb_configure_window(connection, event->window,
               XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y | XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT,
               values.data());
@@ -508,10 +518,10 @@ void XwaylandRuntime::process_event(xcb_generic_event_t* generic) {
           notify.response_type = XCB_CONFIGURE_NOTIFY;
           notify.event = notify.window = event->window;
           notify.above_sibling = XCB_WINDOW_NONE;
-          notify.x = static_cast<std::int16_t>(role->content_bounds.x);
-          notify.y = static_cast<std::int16_t>(role->content_bounds.y);
-          notify.width = static_cast<std::uint16_t>(role->content_bounds.width);
-          notify.height = static_cast<std::uint16_t>(role->content_bounds.height);
+          notify.x = static_cast<std::int16_t>(assigned.x);
+          notify.y = static_cast<std::int16_t>(assigned.y);
+          notify.width = static_cast<std::uint16_t>(assigned.width);
+          notify.height = static_cast<std::uint16_t>(assigned.height);
           xcb_send_event(connection, 0, event->window, XCB_EVENT_MASK_STRUCTURE_NOTIFY,
                          reinterpret_cast<const char*>(&notify));
           break;
@@ -531,7 +541,7 @@ void XwaylandRuntime::process_event(xcb_generic_event_t* generic) {
       case XCB_CONFIGURE_NOTIFY: {
         const auto* event = reinterpret_cast<xcb_configure_notify_event_t*>(generic);
         if (auto* item = window(event->window); item != nullptr) {
-          item->x = event->x; item->y = event->y; item->width = event->width; item->height = event->height;
+          set_client_bounds(item, {event->x, event->y, event->width, event->height}, scale());
           item->override_redirect = event->override_redirect != 0;
           const bool classification_changed = reclassify(item);
           bool floating_geometry_changed = false;
@@ -650,6 +660,7 @@ void XwaylandRuntime::reap_children() {
 void XwaylandRuntime::reset_server() {
     if (xwm_source >= 0) { loop->remove(xwm_source); xwm_source = -1; }
     if (ready_source >= 0) { loop->remove(ready_source); ready_source = -1; }
+    xwayland_drag_reset(this);
     xwayland_reset_selections(this);
     for (auto* transfer : receives) {
       if (transfer->event_source >= 0) loop->remove(transfer->event_source);
@@ -736,6 +747,7 @@ bool XwaylandRuntime::initialize_xwm() {
     net_wm_window_type_dock = intern(connection, "_NET_WM_WINDOW_TYPE_DOCK");
     net_wm_window_type_dropdown_menu = intern(connection, "_NET_WM_WINDOW_TYPE_DROPDOWN_MENU");
     net_wm_window_type_menu = intern(connection, "_NET_WM_WINDOW_TYPE_MENU");
+    net_wm_window_type_dnd = intern(connection, "_NET_WM_WINDOW_TYPE_DND");
     kde_net_wm_window_type_override = intern(connection, "_KDE_NET_WM_WINDOW_TYPE_OVERRIDE");
     wm_window_role = intern(connection, "WM_WINDOW_ROLE");
     wm_normal_hints = intern(connection, "WM_NORMAL_HINTS");
@@ -764,7 +776,7 @@ bool XwaylandRuntime::initialize_xwm() {
         net_wm_window_type_normal, net_wm_window_type_dialog, net_wm_window_type_splash,
         net_wm_window_type_toolbar, net_wm_window_type_utility, net_wm_window_type_tooltip,
         net_wm_window_type_popup_menu, net_wm_window_type_dock, net_wm_window_type_dropdown_menu,
-        net_wm_window_type_menu, kde_net_wm_window_type_override, net_frame_extents,
+        net_wm_window_type_menu, net_wm_window_type_dnd, kde_net_wm_window_type_override, net_frame_extents,
         net_request_frame_extents, net_close_window};
     xcb_change_property(connection, XCB_PROP_MODE_REPLACE, screen->root, net_supported,
                         XCB_ATOM_ATOM, 32, supported.size(), supported.data());
@@ -799,6 +811,11 @@ bool XwaylandRuntime::initialize_xwm() {
     };
     create_selection(&clipboard, clipboard_atom, false);
     create_selection(&primary, primary_atom, true);
+    xdnd_selection = intern(connection, "XdndSelection");
+    create_selection(&dnd, xdnd_selection, false);
+    xwayland_drag_initialize(this);
+    set_root_cursor();
+    publish_resources(true);
     const int fd = xcb_get_file_descriptor(connection);
     try {
       xwm_source = loop->add_fd(fd, EPOLLIN | EPOLLHUP | EPOLLERR,
@@ -932,8 +949,59 @@ void XwaylandRuntime::bind_shell(zwayland::server::Client* binding_client, void*
     resource->set_data(runtime); resource->set_handler(protocol::xwayland_shell_v1_handler(XwaylandShellV1ImplementationHandler{}));
   }
 
+// Without a root cursor Xwayland hides the pointer and emulates warps with pointer locks.
+void XwaylandRuntime::set_root_cursor() const {
+    constexpr std::string_view font_name = "cursor";
+    constexpr std::uint16_t left_ptr = 68;
+    const auto font = xcb_generate_id(connection);
+    const auto cursor = xcb_generate_id(connection);
+    xcb_open_font(connection, font, static_cast<std::uint16_t>(font_name.size()), font_name.data());
+    xcb_create_glyph_cursor(connection, cursor, font, font, left_ptr, left_ptr + 1, 0, 0, 0, 0xffff, 0xffff, 0xffff);
+    xcb_change_window_attributes(connection, screen->root, XCB_CW_CURSOR, &cursor);
+    xcb_free_cursor(connection, cursor);
+    xcb_close_font(connection, font);
+  }
+
+void XwaylandRuntime::set_cursor_theme(const std::string& theme, std::uint32_t size) {
+    cursor_theme = theme;
+    cursor_size = size;
+    if (connection == nullptr || screen == nullptr) return;
+    publish_resources(false);
+    xcb_flush(connection);
+  }
+
+void XwaylandRuntime::publish_resources(bool include_dpi) const {
+    const auto cookie = xcb_get_property(connection, 0, screen->root, XCB_ATOM_RESOURCE_MANAGER, XCB_ATOM_STRING,
+                                         0, 1U << 20U);
+    auto* reply = xcb_get_property_reply(connection, cookie, nullptr);
+    std::string current;
+    if (reply != nullptr)
+      current.assign(static_cast<const char*>(xcb_get_property_value(reply)),
+                     static_cast<std::size_t>(xcb_get_property_value_length(reply)));
+    std::free(reply);
+    std::vector<std::pair<std::string_view, std::string>> entries;
+    if (!cursor_theme.empty()) entries.emplace_back("Xcursor.theme:", cursor_theme);
+    if (cursor_size != 0)
+      entries.emplace_back("Xcursor.size:", std::to_string(std::lround(cursor_size * scale())));
+    if (include_dpi) entries.emplace_back("Xft.dpi:", std::to_string(std::lround(96.0 * scale())));
+    std::string next;
+    for (std::size_t begin = 0; begin < current.size();) {
+      const auto end = std::min(current.find('\n', begin), current.size());
+      const std::string_view line(current.data() + begin, end - begin);
+      if (!line.empty() && std::ranges::none_of(entries, [line](const auto& entry) { return line.starts_with(entry.first); }))
+        next.append(line).push_back('\n');
+      begin = end + 1;
+    }
+    for (const auto& [name, value] : entries) next.append(name).append("\t").append(value).push_back('\n');
+    xcb_change_property(connection, XCB_PROP_MODE_REPLACE, screen->root, XCB_ATOM_RESOURCE_MANAGER, XCB_ATOM_STRING, 8,
+                        static_cast<std::uint32_t>(next.size()), next.data());
+  }
+
 XwaylandRuntime::XwaylandRuntime(zwayland::server::Display* display_value, zwayland::server::EventLoop* loop_value, Observer* observer_value)
       : display(display_value), loop(loop_value), observer(observer_value) {
+    if (const char* theme = std::getenv("XCURSOR_THEME"); theme != nullptr) cursor_theme = theme;
+    if (const char* size = std::getenv("XCURSOR_SIZE"); size != nullptr)
+      cursor_size = static_cast<std::uint32_t>(std::max(0, std::atoi(size)));
     active_xwayland = this;
     display_destroy.notify = [](zwayland::server::Listener* listener, void*) {
       auto* runtime = reinterpret_cast<XwaylandRuntime*>(
@@ -971,6 +1039,45 @@ void commit_xwayland_surface(XwaylandSurfaceState* role) {
   }
   role->serial = serial;
   if (role->runtime != nullptr) role->runtime->try_associate(role);
+}
+
+void configure_xwayland_window(XwaylandSurfaceState* role, const Rect& bounds) {
+  auto* runtime = role->runtime;
+  auto* item = role->window;
+  Rect client = to_client(bounds, runtime->scale());
+  // Popups place themselves in X11 pixels; rounding through logical units must not nudge them.
+  if (item->override_redirect) {
+    if (bounds.x == item->x) client.x = item->client_bounds.x;
+    if (bounds.y == item->y) client.y = item->client_bounds.y;
+    if (bounds.width == item->width) client.width = item->client_bounds.width;
+    if (bounds.height == item->height) client.height = item->client_bounds.height;
+  }
+  item->client_bounds = client;
+  item->x = static_cast<std::int16_t>(bounds.x);
+  item->y = static_cast<std::int16_t>(bounds.y);
+  item->width = static_cast<std::uint16_t>(bounds.width);
+  item->height = static_cast<std::uint16_t>(bounds.height);
+  if (role->surface != nullptr) { role->surface->x = bounds.x; role->surface->y = bounds.y; }
+  const std::array<std::uint32_t, 4> values{
+      static_cast<std::uint32_t>(client.x), static_cast<std::uint32_t>(client.y),
+      static_cast<std::uint32_t>(client.width), static_cast<std::uint32_t>(client.height)};
+  xcb_configure_window(runtime->connection, item->id,
+      XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y | XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, values.data());
+  xcb_flush(runtime->connection);
+}
+
+void xwayland_scale_changed(Observer* observer) {
+  auto* runtime = active_xwayland;
+  if (runtime == nullptr || runtime->connection == nullptr || runtime->screen == nullptr ||
+      runtime->observer != observer) return;
+  runtime->publish_resources(true);
+  for (auto* item : runtime->windows) {
+    const Rect logical{item->x, item->y, item->width, item->height};
+    item->client_bounds = to_client(logical, runtime->scale());
+    item->dirty |= xprop_normal_hints;
+    if (item->mapped && item->surface != nullptr) configure_xwayland_window(item->surface, logical);
+  }
+  xcb_flush(runtime->connection);
 }
 
 void detach_xwayland_role(XwaylandSurfaceState* role) {

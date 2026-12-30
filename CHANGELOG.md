@@ -2,6 +2,28 @@
 
 All notable changes to zwwm are documented here.
 
+## Unreleased
+
+### Compositor
+
+- Drag and drop works between X11 and Wayland windows, in both directions.
+- X11 windows render at the output's real pixels, so they stay sharp on scaled
+  outputs. `xwayland = { zero-scaling = false }` restores stretching.
+- Middle-click paste between Wayland apps through
+  `zwp_primary_selection_device_manager_v1`, shared with X11 apps.
+- X11 windows show the default cursor of the current theme, and
+  `zwwmctl setcursor` passes the theme on to X11 and newly started apps.
+- The pointer no longer jumps to one spot and sticks over an X11 window: pointer
+  locks need keyboard focus, and each lock position hint applies once.
+- Slow pointer motion keeps its sub-pixel part instead of being rounded away.
+- Configuration errors are shown by `zwwm-notify`, a small vw program that
+  follows blxshell's colours and font. They appear on every monitor and stay
+  until the error is fixed; clicks pass through. Shader and plugin errors at
+  startup are shown too. Builds without vw only log the error.
+- `zwwm-session` is a C++ program and no longer needs bash. It stops
+  `zwwm-session.target` after a SIGTERM or SIGHUP too, and keeps the default
+  `XDG_DATA_DIRS` when none is set.
+
 ## 1.3.1 - 2026-12-22
 
 ### Compositor
