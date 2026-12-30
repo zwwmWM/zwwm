@@ -167,9 +167,9 @@ int FileChooserPortal::handle(sd_bus_message* message, zwui::FileRequest::Mode m
     bus_.reply(call, 2);
     return 1;
   }
-  pending->browser = std::make_shared<zwui::FileBrowser>(std::move(request), [this, id](std::optional<zwui::FileResult> result) {
-    complete(id, result ? 0U : 1U, std::move(result));
-  });
+  pending->browser = std::make_shared<zwui::FileBrowser>(
+      std::move(request), [&loop = bus_.loop()](Loop::Task task) { loop.post(std::move(task)); },
+      [this, id](std::optional<zwui::FileResult> result) { complete(id, result ? 0U : 1U, std::move(result)); });
   pending->dialog = dialogs_.show([browser = pending->browser](vw::Ui& ui) { browser->build(ui); });
   pending_.emplace(id, std::move(pending));
   return 1;

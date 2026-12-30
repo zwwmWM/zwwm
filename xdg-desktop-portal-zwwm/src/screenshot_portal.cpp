@@ -229,7 +229,8 @@ void ScreenshotPortal::save_as(std::uint64_t id) {
   zwui::FileRequest request{.mode = zwui::FileRequest::Mode::save, .title = "Save Screenshot",
                             .folder = zwui::pictures_directory(), .name = zwui::timestamped_name("png"),
                             .filters = image_filters()};
-  auto browser = std::make_shared<zwui::FileBrowser>(std::move(request), [this, id](std::optional<zwui::FileResult> result) {
+  const auto post = [&loop = bus_.loop()](Loop::Task task) { loop.post(std::move(task)); };
+  auto browser = std::make_shared<zwui::FileBrowser>(std::move(request), post, [this, id](std::optional<zwui::FileResult> result) {
     Pending* saving = find(id);
     if (saving == nullptr) return;
     if (!result || result->paths.size() != 1) return complete(id, 1);

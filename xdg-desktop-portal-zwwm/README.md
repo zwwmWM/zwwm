@@ -38,7 +38,15 @@ persistence, resize.
 ## FileChooser
 
 Open, save, save-several and folder dialogs with places, a location field,
-hidden files, filters (globs, and common MIME types by extension) and choices.
+search, hidden files, filters and choices.
+
+- Search is fuzzy and covers the current folder and everything below it, best
+  matches first. Space-separated words must all match; a word with a `/` is
+  matched against the path. It follows the active filter and the hidden files
+  setting. Enter opens the selected or first result, Escape clears the search
+- Filters go by file contents, so a JPEG without an extension shows up under
+  images and a web page named `.png` does not. Extensions decide only when the
+  contents are inconclusive, or when shared-mime-info is missing
 
 ## Settings
 
@@ -49,4 +57,5 @@ exists. Changes are announced with `SettingChanged`.
 ## Dependencies
 
 vw, sd-bus (`libsystemd`, or `basu`), `libzwayland-client`, PipeWire, libdrm
-and GBM. Images are encoded by `zwwm-ui` itself.
+and GBM. Images are encoded by `zwwm-ui` itself. File type detection reads the
+shared-mime-info database at run time.

@@ -7,12 +7,9 @@
 
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
-#include <fnmatch.h>
-#include <iterator>
 #include <system_error>
 #include <utility>
 
@@ -32,40 +29,6 @@ fs::path expand(const std::string& text, const fs::path& base) {
   if (text.starts_with("~/")) return home_directory() / text.substr(2);
   const fs::path path(text);
   return path.is_absolute() ? path : base / path;
-}
-
-std::string lower(std::string text) {
-  std::ranges::transform(text, text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-  return text;
-}
-
-// Extensions for common MIME filters; other types let everything through.
-std::vector<std::string> mime_globs(const std::string& type) {
-  static const std::array<std::pair<std::string_view, std::string_view>, 24> table{{
-      {"image/png", "*.png"}, {"image/jpeg", "*.jpg *.jpeg"}, {"image/gif", "*.gif"}, {"image/webp", "*.webp"},
-      {"image/svg+xml", "*.svg"}, {"image/bmp", "*.bmp"}, {"image/tiff", "*.tif *.tiff"},
-      {"image/*", "*.png *.jpg *.jpeg *.gif *.webp *.svg *.bmp *.tif *.tiff *.avif *.heic"},
-      {"text/plain", "*.txt *.text *.log *.md"}, {"text/html", "*.html *.htm"}, {"text/csv", "*.csv"},
-      {"text/*", "*.txt *.md *.csv *.html *.htm *.log *.xml *.json"},
-      {"application/pdf", "*.pdf"}, {"application/zip", "*.zip"}, {"application/json", "*.json"},
-      {"application/x-tar", "*.tar"}, {"application/gzip", "*.gz *.tgz"},
-      {"audio/*", "*.mp3 *.ogg *.oga *.opus *.flac *.wav *.m4a"}, {"audio/mpeg", "*.mp3"},
-      {"video/*", "*.mp4 *.mkv *.webm *.mov *.avi"}, {"video/mp4", "*.mp4"}, {"video/webm", "*.webm"},
-      {"application/vnd.oasis.opendocument.text", "*.odt"},
-      {"application/vnd.openxmlformats-officedocument.wordprocessingml.document", "*.docx"},
-  }};
-  for (const auto& [mime, globs] : table) {
-    if (mime != type) continue;
-    std::vector<std::string> result;
-    std::string_view rest = globs;
-    while (!rest.empty()) {
-      const std::size_t space = rest.find(' ');
-      result.emplace_back(rest.substr(0, space));
-      rest = space == std::string_view::npos ? std::string_view{} : rest.substr(space + 1);
-    }
-    return result;
-  }
-  return {"*"};
 }
 
 std::string human_size(std::uintmax_t bytes) {
@@ -103,8 +66,9 @@ std::vector<Place> places() {
 
 }  // namespace
 
-FileBrowser::FileBrowser(FileRequest request, Done done)
-    : request_(std::move(request)), done_(std::move(done)), serial_(next_serial++) {
+FileBrowser::FileBrowser(FileRequest request, Post post, Done done)
+    : request_(std::move(request)), post_(std::move(post)), done_(std::move(done)), serial_(next_serial++),
+      self_(std::make_shared<FileBrowser*>(this)) {
   if (request_.filter && *request_.filter >= request_.filters.size()) request_.filter.reset();
   if (!request_.filter && !request_.filters.empty()) request_.filter = 0;
   name_ = request_.name;
@@ -122,49 +86,73 @@ void FileBrowser::navigate(const fs::path& folder) {
   std::error_code error;
   const fs::path canonical = fs::weakly_canonical(folder, error);
   folder_ = error ? folder : canonical;
+  query_.clear();
+  entries_.clear();
   selected_.clear();
   last_click_.reset();
   confirm_.reset();
-  vw::reset_text_field("location-" + std::to_string(serial_));
+  reset_fields();
   vw::set_scroll_offset("files-" + std::to_string(serial_), 0.0F);
   reload();
 }
 
-bool FileBrowser::visible(const Entry& entry) const {
-  if (!show_hidden_ && entry.name.starts_with('.')) return false;
-  if (entry.directory) return true;
-  if (request_.directory || request_.mode == FileRequest::Mode::save_files) return false;
-  if (!request_.filter) return true;
-  const FileFilter& filter = request_.filters[*request_.filter];
-  std::vector<std::string> globs = filter.globs;
-  for (const std::string& mime : filter.mime_types) std::ranges::copy(mime_globs(mime), std::back_inserter(globs));
-  if (globs.empty()) return true;
-  const std::string name = lower(entry.name);
-  return std::ranges::any_of(globs, [&](const std::string& glob) {
-    return fnmatch(lower(glob).c_str(), name.c_str(), 0) == 0;
-  });
+void FileBrowser::reset_fields() {
+  for (const char* field : {"location-", "search-", "name-"}) vw::reset_text_field(field + std::to_string(serial_));
 }
 
 void FileBrowser::reload() {
-  entries_.clear();
   error_.clear();
-  std::error_code error;
-  fs::directory_iterator it(folder_, fs::directory_options::skip_permission_denied, error);
-  if (error) {
-    error_ = error.message();
-    return;
-  }
-  for (; it != fs::directory_iterator(); it.increment(error)) {
-    if (error) break;
-    std::error_code status;
-    Entry entry{.name = it->path().filename().string(), .directory = it->is_directory(status)};
-    if (!entry.directory) entry.size = it->file_size(status);
-    if (visible(entry)) entries_.push_back(std::move(entry));
-  }
-  std::ranges::sort(entries_, [](const Entry& a, const Entry& b) {
-    if (a.directory != b.directory) return a.directory;
-    return lower(a.name) < lower(b.name);
+  scanning_ = stale_ = true;
+  scan_.reset();
+  ScanRequest scan{.folder = folder_, .query = query_, .hidden = show_hidden_,
+                   .folders_only = request_.directory || request_.mode == FileRequest::Mode::save_files};
+  if (request_.filter) scan.filter = request_.filters[*request_.filter];
+  scan_ = std::make_unique<FileScan>(std::move(scan), [post = post_, weak = std::weak_ptr(self_)] {
+    post([weak] {
+      if (const auto self = weak.lock()) (*self)->refresh();
+    });
   });
+  // Most scans finish at once; waiting for them avoids a flash of the empty list.
+  scan_->wait(std::chrono::milliseconds(20));
+  refresh();
+}
+
+void FileBrowser::refresh() {
+  if (!scan_) return;
+  std::optional<ScanResult> update = scan_->take();
+  if (!update) return;
+  std::set<fs::path> selected;
+  for (const std::size_t index : selected_) selected.insert(entries_[index].path);
+  std::optional<fs::path> clicked;
+  if (last_click_ && *last_click_ < entries_.size()) clicked = entries_[*last_click_].path;
+  entries_ = std::move(update->entries);
+  selected_.clear();
+  last_click_.reset();
+  reveal_.reset();
+  for (std::size_t index = 0; index < entries_.size(); ++index) {
+    if (selected.contains(entries_[index].path)) selected_.insert(index);
+    if (clicked && *clicked == entries_[index].path) last_click_ = index;
+  }
+  if (!update->error.empty()) error_ = std::move(update->error);
+  scanning_ = !update->finished;
+  stale_ = false;
+}
+
+void FileBrowser::search(const std::string& text) {
+  if (text == query_) return;
+  query_ = text;
+  selected_.clear();
+  last_click_.reset();
+  confirm_.reset();
+  vw::set_scroll_offset("files-" + std::to_string(serial_), 0.0F);
+  reload();
+}
+
+void FileBrowser::submit_search() {
+  // Never act on a result that has not been on screen for this query.
+  if (stale_) return;
+  if (!selected_.empty()) accept();
+  else if (!query_.empty()) activate(0);
 }
 
 FileResult FileBrowser::result(std::vector<fs::path> paths) const {
@@ -174,23 +162,25 @@ FileResult FileBrowser::result(std::vector<fs::path> paths) const {
 void FileBrowser::finish(std::optional<FileResult> outcome) {
   if (finished_) return;
   finished_ = true;
+  scan_.reset();
   Done done = std::move(done_);
   if (done) done(std::move(outcome));
 }
 
 void FileBrowser::activate(std::size_t index) {
   if (index >= entries_.size()) return;
-  const Entry entry = entries_[index];
+  const FileEntry entry = entries_[index];
   if (entry.directory) {
-    navigate(folder_ / entry.name);
+    navigate(entry.path);
     return;
   }
   if (request_.mode == FileRequest::Mode::open) {
-    finish(result({folder_ / entry.name}));
+    finish(result({entry.path}));
     return;
   }
+  selected_ = {index};
   name_ = entry.name;
-  vw::reset_text_field("name-" + std::to_string(serial_));
+  reset_fields();
   accept();
 }
 
@@ -211,7 +201,7 @@ void FileBrowser::click(std::size_t index, bool ctrl) {
   }
   if (request_.mode == FileRequest::Mode::save && index < entries_.size() && !entries_[index].directory) {
     name_ = entries_[index].name;
-    vw::reset_text_field("name-" + std::to_string(serial_));
+    reset_fields();
   }
 }
 
@@ -221,7 +211,7 @@ void FileBrowser::accept() {
     case FileRequest::Mode::open: {
       if (request_.directory) {
         if (selected_.size() == 1 && entries_[*selected_.begin()].directory)
-          finish(result({folder_ / entries_[*selected_.begin()].name}));
+          finish(result({entries_[*selected_.begin()].path}));
         else
           finish(result({folder_}));
         return;
@@ -229,17 +219,22 @@ void FileBrowser::accept() {
       std::vector<fs::path> paths;
       for (const std::size_t index : selected_) {
         if (entries_[index].directory) {
-          if (selected_.size() == 1) navigate(folder_ / entries_[index].name);
+          if (selected_.size() == 1) navigate(fs::path(entries_[index].path));
           return;
         }
-        paths.push_back(folder_ / entries_[index].name);
+        paths.push_back(entries_[index].path);
       }
       if (!paths.empty()) finish(result(std::move(paths)));
       return;
     }
     case FileRequest::Mode::save: {
       if (name_.empty() || name_.find('/') != std::string::npos) return;
-      const fs::path target = folder_ / name_;
+      fs::path target = folder_ / name_;
+      // A picked search result is replaced where it is, not copied into this folder.
+      if (selected_.size() == 1) {
+        const FileEntry& picked = entries_[*selected_.begin()];
+        if (!picked.directory && picked.name == name_) target = picked.path;
+      }
       if (fs::is_directory(target, error)) {
         navigate(target);
         return;
@@ -254,7 +249,7 @@ void FileBrowser::accept() {
     case FileRequest::Mode::save_files: {
       fs::path target = folder_;
       if (selected_.size() == 1 && entries_[*selected_.begin()].directory)
-        target /= entries_[*selected_.begin()].name;
+        target = entries_[*selected_.begin()].path;
       std::vector<fs::path> paths;
       for (const std::string& file : request_.files) paths.push_back(target / fs::path(file).filename());
       finish(result(std::move(paths)));
@@ -273,7 +268,6 @@ void FileBrowser::submit_location(const std::string& text) {
     finish(result({path}));
   } else if (request_.mode == FileRequest::Mode::save && fs::is_directory(path.parent_path(), error)) {
     name_ = path.filename().string();
-    vw::reset_text_field("name-" + std::to_string(serial_));
     navigate(path.parent_path());
   } else {
     error_ = "No such folder: " + path.string();
@@ -281,7 +275,7 @@ void FileBrowser::submit_location(const std::string& text) {
 }
 
 vw::Widget FileBrowser::build_row(vw::Ui& ui, std::size_t index, float width) {
-  const Entry& entry = entries_[index];
+  const FileEntry& entry = entries_[index];
   const bool selected = selected_.contains(index);
   const vw::Widget background = ui.rectangle({
       .width = width, .height = 30.0F, .radius = 15.0F,
@@ -292,8 +286,12 @@ vw::Widget FileBrowser::build_row(vw::Ui& ui, std::size_t index, float width) {
   if (!extension.empty()) extension.erase(0, 1);
   const vw::Widget glyph = entry.directory ? folder_glyph(ui, 20.0F) : file_glyph(ui, 20.0F, extension);
   const float detail_width = entry.directory ? 0.0F : 90.0F;
-  const vw::Widget name = label(ui, {.text = entry.name, .max_width = width - 60.0F - detail_width});
+  const float space = width - 60.0F - detail_width;
+  const vw::Widget name = label(ui, {.text = entry.name, .max_width = entry.location.empty() ? space : space * 0.65F});
   std::vector<vw::Widget> cells{glyph, name};
+  if (!entry.location.empty())
+    cells.push_back(label(ui, {.text = entry.location, .size = 12.0F, .color = theme().muted,
+                               .max_width = space - name.width - 10.0F}));
   const vw::Widget left = ui.row(cells, {.gap = 10.0F});
   ui.move(left, 10.0F, std::round((30.0F - left.height) / 2.0F));
   std::size_t end = left.end;
@@ -315,7 +313,7 @@ void FileBrowser::build(vw::Ui& ui) {
 
   ui.rectangle({.width = width, .height = height, .color = theme().window});
 
-  // Top bar: parent, home, location, hidden files.
+  // Top bar: parent, location, search, hidden files.
   float x = pad;
   const auto place_at = [&](vw::Widget widget, float top) {
     ui.move(widget, x, top);
@@ -325,12 +323,21 @@ void FileBrowser::build(vw::Ui& ui) {
   place_at(button(ui, {.text = "↑", .min_width = 36.0F, .on_click = [this] {
              if (folder_.has_parent_path() && folder_ != folder_.root_path()) navigate(folder_.parent_path());
            }}), pad);
-  const float location_width = width - x - pad - 120.0F;
+  constexpr float search_width = 200.0F;
+  const float location_width = width - x - pad - 120.0F - search_width - 8.0F;
   place_at(ui.text_field({.id = "location-" + id, .value = folder_.string(), .placeholder = "Type a path",
                           .width = location_width, .height = 34.0F, .radius = 17.0F,
                           .color = theme().panel, .border_color = theme().panel, .focus_color = theme().accent,
                           .text_color = theme().text, .placeholder_color = theme().muted, .font = theme().font,
                           .on_submit = [this](const std::string& text) { submit_location(text); }}),
+           pad);
+  place_at(ui.text_field({.id = "search-" + id, .value = query_, .placeholder = "Search",
+                          .width = search_width, .height = 34.0F, .radius = 17.0F,
+                          .color = theme().panel, .border_color = theme().panel, .focus_color = theme().accent,
+                          .text_color = theme().text, .placeholder_color = theme().muted, .font = theme().font,
+                          .autofocus = !save,
+                          .on_change = [this](const std::string& text) { search(text); },
+                          .on_submit = [this](const std::string&) { submit_search(); }}),
            pad);
   place_at(button(ui, {.text = show_hidden_ ? "Hide hidden" : "Show hidden", .min_width = 112.0F,
                        .on_click = [this] { show_hidden_ = !show_hidden_; selected_.clear(); reload(); }}),
@@ -413,20 +420,31 @@ void FileBrowser::build(vw::Ui& ui) {
   const float list_width = width - list_x - pad;
   ui.move(ui.rectangle({.width = list_width, .height = body, .radius = theme().radius, .color = theme().panel}), list_x, top);
   if (entries_.empty()) {
-    const vw::Widget empty = label(ui, {.text = error_.empty() ? "This folder is empty" : "Cannot open this folder",
-                                        .color = theme().muted});
+    const char* reason = !error_.empty() ? "Cannot open this folder"
+                         : scanning_     ? (query_.empty() ? "Loading…" : "Searching…")
+                         : query_.empty() ? "This folder is empty" : "No matches";
+    const vw::Widget empty = label(ui, {.text = reason, .color = theme().muted});
     ui.move(empty, list_x + (list_width - empty.width) / 2.0F, top + (body - empty.height) / 2.0F);
   } else {
     const vw::Widget list = ui.listview({.id = "files-" + id, .width = list_width - 12.0F, .height = body - 12.0F,
                                          .item_height = 30.0F, .gap = 2.0F, .count = entries_.size(),
                                          .render = [this, list_width, &ui](std::size_t index) -> std::optional<vw::Widget> {
                                            return build_row(ui, index, list_width - 12.0F);
-                                         }});
+                                         },
+                                         .keep_visible = reveal_});
     ui.move(list, list_x + 6.0F, top + 6.0F);
   }
 
   ui.keyboard([this](const vw::KeyEvent& key) {
-    if (key.name == "Escape") { cancel(); return true; }
+    if (key.name == "Escape") {
+      if (query_.empty()) {
+        cancel();
+      } else {
+        search("");
+        reset_fields();
+      }
+      return true;
+    }
     if (key.alt && key.name == "Up") {
       if (folder_ != folder_.root_path()) navigate(folder_.parent_path());
       return true;
@@ -439,6 +457,7 @@ void FileBrowser::build(vw::Ui& ui) {
         if (key.name == "Up" && index > 0) --index;
       }
       selected_ = {index};
+      reveal_ = index;
       return true;
     }
     if (key.ctrl && key.name == "Return") { accept(); return true; }
