@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}} · zwwm docs</title>
+<meta name="description" content="{{description}}">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23ff5226'/%3E%3Cpath d='M6 7h11v18H6zM19 7h7v8h-7zM19 17h7v8h-7z' fill='%231a100d'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="../docs.css">
+</head>
+<body class="docs">
+<a class="skip" href="#main">Skip to content</a>
+<header class="band top">
+  <a class="mark" href="../index.html">zwwm</a>
+  <nav aria-label="Site">
+    <a href="index.html">Docs</a>
+    <a href="install.html">Install</a>
+    <a href="https://github.com/zwwmWM/zwwm">GitHub</a>
+  </nav>
+</header>
+<div class="shell">
+  <aside>
+    <div class="find">
+      <label for="search">Search the docs</label>
+      <input id="search" type="search" autocomplete="off" spellcheck="false">
+      <button id="menu" aria-expanded="false" aria-controls="pages">All pages</button>
+    </div>
+    <nav id="pages" aria-label="Documentation">{{nav}}</nav>
+  </aside>
+  <main id="main">
+    <div id="results" hidden aria-live="polite"></div>
+    <article id="article">
+      <h1>{{title}}</h1>
+      <p class="lead">{{description}}</p>
+      {{toc}}
+      {{body}}
+      <p class="edit">Source: {{edit}}</p>
+      <nav class="step" aria-label="Previous and next page">{{step}}</nav>
+    </article>
+  </main>
+</div>
+<script src="search.js"></script>
+<script src="../docs.js"></script>
+</body>
+</html>

@@ -1,0 +1,84 @@
+.shell{display:grid;grid-template-columns:250px minmax(0,1fr);gap:0 clamp(28px,4vw,64px);padding:0 max(5vw,16px,calc((100vw - 1240px)/2))}
+.docs h1{font-size:clamp(32px,4vw,46px);overflow-wrap:anywhere}
+
+aside{position:sticky;top:0;align-self:start;max-height:100vh;overflow-y:auto;padding:28px 6px 40px 0}
+aside h2{margin:24px 0 6px;font-size:16px;font-weight:800;font-stretch:100%;letter-spacing:0}
+#pages{display:block}
+aside ul,.toc ul{list-style:none;margin:0;padding:0}
+aside li a{display:block;padding:5px 12px;border-radius:8px;color:var(--ink);text-decoration:none;font-size:16px}
+aside li a:hover{background:var(--code)}
+aside li a[aria-current]{background:var(--sky);color:var(--black);font-weight:700}
+.find label{display:block;font-weight:700;margin-bottom:6px}
+.find input{width:100%;height:44px;padding:0 12px;border:2px solid var(--ink);border-radius:10px;background:var(--bg);color:var(--ink);font:16px Archivo,system-ui,sans-serif}
+#menu{display:none}
+
+.docs main{padding:32px 0 64px;max-width:860px}
+.docs article>h2{margin:52px 0 14px;font-size:28px;font-stretch:106%}
+.docs article>h3{margin:34px 0 10px;font-size:21px}
+.docs article>h4{margin:26px 0 8px;font-size:17px}
+.docs article>p,.docs article>ul,.docs article>ol{max-width:72ch}
+.docs article li{margin:5px 0}
+.docs article>.lead{margin:12px 0 28px;color:var(--soft)}
+.docs h2,.docs h3,.docs h4{overflow-wrap:anywhere}
+.anchor{margin-left:.35em;color:var(--soft);text-decoration:none;font-weight:400;opacity:0}
+:is(h2,h3,h4):hover .anchor,.anchor:focus-visible{opacity:1}
+@media(hover:none){.anchor{display:none}}
+article .code{margin:18px 0 22px}
+article .code pre{padding-right:92px}
+article .c{color:var(--soft)}
+article .s{color:var(--link)}
+:not(pre)>code{padding:1px 5px;border-radius:5px;background:var(--code)}
+.callout{padding:14px 18px;border-radius:10px;background:var(--sky);color:var(--black)}
+.callout a{color:inherit}
+.callout code{background:#ffffff80}
+
+.docs .scroll{overflow-x:auto;margin:18px 0 24px}
+.docs table{font-size:16px}
+.docs th,.docs td{padding:9px 16px 9px 0;border-bottom:1px solid var(--rule);vertical-align:top}
+.docs th{border-bottom:2px solid var(--ink);font-weight:700}
+.docs td:last-child,.docs th:last-child{padding-right:0}
+.docs td code{overflow-wrap:normal}
+.docs .num{text-align:right;white-space:nowrap}
+
+.toc{display:block;margin-bottom:36px;padding:18px 20px;border-radius:12px;background:var(--code)}
+.toc h2{margin:0 0 8px;font-size:16px;font-weight:800;font-stretch:100%;letter-spacing:0}
+.toc ul{columns:2;column-gap:32px}
+.toc li{break-inside:avoid;margin:0!important}
+.toc li a{display:block;padding:4px 0;font-weight:400}
+.toc .l3{padding-left:16px}
+
+.edit{margin-top:56px;color:var(--soft);font-size:15px}
+.step{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.step a{padding:14px 18px;border-radius:12px;background:var(--code);color:var(--ink);font-weight:700}
+.step a:hover{background:var(--sky);color:var(--black)}
+.step a[rel=next]{grid-column:2;text-align:right}
+.step span{display:block;font-weight:400;font-size:15px}
+
+#results h2{font-size:28px;margin-bottom:18px}
+#results a{display:block;padding:14px 0;border-top:1px solid var(--rule);color:var(--ink);text-decoration:none}
+#results a:hover strong{text-decoration:underline}
+#results strong{display:block;font-size:18px;color:var(--link)}
+#results span{color:var(--soft);overflow-wrap:anywhere}
+#results mark{background:var(--sky);color:var(--black)}
+
+@media(max-width:860px){
+  .shell{grid-template-columns:minmax(0,1fr)}
+  aside{position:static;max-height:none;padding:18px 0 0}
+  .find{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 10px}
+  .find label{grid-column:1/-1}
+  .js #menu{display:block;min-height:44px;padding:0 16px;border:0;border-radius:10px;background:var(--ink);color:var(--bg);font:700 16px Archivo,system-ui,sans-serif}
+  .js #pages:not(.open){display:none}
+  aside li a{padding:10px 12px}
+  .toc ul{columns:1}
+  .toc li a{padding:8px 0}
+}
+
+@media(max-width:600px){
+  .wide,.wide tbody,.wide tr,.wide td{display:block}
+  .wide thead{display:none}
+  .docs .wide tr{padding:12px 0;border-bottom:1px solid var(--rule)}
+  .docs .wide td{padding:3px 0;border:0;text-align:left;white-space:normal}
+  .wide td[data-label]{display:grid;grid-template-columns:92px minmax(0,1fr);gap:10px}
+  .wide td[data-label]::before{content:attr(data-label);color:var(--soft)}
+  .docs .wide td code{overflow-wrap:anywhere}
+}

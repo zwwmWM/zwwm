@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>zwwm compositor</title>
+<meta name="claude:search" content="Home page of zwwm, a C++26 Wayland compositor for Linux. It has a working demo desktop where you open, close and focus windows in three layouts, an animation curve editor that writes config, and install steps per distribution. Bright red with sky blue accents.">
+<meta name="description" content="zwwm is a C++26 Wayland compositor with its own Wayland library, Vulkan renderer and config language.">
+<meta property="og:title" content="zwwm">
+<meta property="og:description" content="A C++26 Wayland compositor with its own Wayland library, Vulkan renderer and config language.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23ff5226'/%3E%3Cpath d='M6 7h11v18H6zM19 7h7v8h-7zM19 17h7v8h-7z' fill='%231a100d'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="band top">
+  <a class="mark" href="#main">zwwm</a>
+  <nav aria-label="Main">
+    <a href="#features">Features</a>
+    <a href="#animations">Animations</a>
+    <a href="#config">Config</a>
+    <a href="#install">Install</a>
+    <a href="docs/index.html">Docs</a>
+    <a href="https://github.com/zwwmWM/zwwm">GitHub</a>
+  </nav>
+</header>
+
+<main id="main">
+<section class="band hero">
+  <div class="intro">
+    <h1>A Wayland compositor on a stack of its own</h1>
+    <div>
+      <p>zwwm is written in C++26, with its own Wayland library, Vulkan renderer and config language. It's 2026 and everyone seems to be rewriting everything in Rust. Not here.</p>
+      <p class="actions"><a class="button" href="#install">Install 1.3.1</a><a href="https://github.com/zwwmWM/zwwm">Read the source</a></p>
+    </div>
+  </div>
+
+  <div class="bar">
+    <div class="seg" id="layouts" role="group" aria-label="Layout">
+      <button id="lay-master" data-layout="master-stack" aria-pressed="true">Master-stack</button>
+      <button id="lay-fib" data-layout="focus-fibonacci" aria-pressed="false">Focus-fibonacci</button>
+      <button id="lay-canvas" data-layout="endless-canvas" aria-pressed="false">Endless canvas</button>
+    </div>
+    <div class="seg" role="group" aria-label="Windows">
+      <button id="win-open">Open window</button>
+      <button id="win-close">Close focused</button>
+    </div>
+    <div class="seg" id="zoom" role="group" aria-label="Canvas zoom" hidden>
+      <button id="zoom-out" aria-label="Zoom out">−</button>
+      <output id="zoom-level">1.00x</output>
+      <button id="zoom-in" aria-label="Zoom in">+</button>
+    </div>
+  </div>
+  <div id="desk" tabindex="0" role="group" aria-label="Demo desktop. Enter opens a window, Q closes the focused one, arrow keys move focus." aria-describedby="about"></div>
+  <p id="about" aria-live="polite">The first window keeps 60% of the screen and the rest share a column beside it.</p>
+  <p class="keys">Click the desktop, then use <kbd>Enter</kbd> to open, <kbd>Q</kbd> to close and the arrows to move focus. In zwwm, hold Super as well.</p>
+</section>
+
+<section class="band" id="features">
+  <h2>What it does today</h2>
+  <p class="lead">zwwm has been a daily driver for months for its author and a few others.</p>
+  <dl class="facts">
+    <div><dt>Rendering</dt><dd>Vulkan 1.3. Client buffers arrive as DMA-BUFs with no copy, using implicit or explicit sync. Opaque fullscreen apps can skip composition entirely.</dd></div>
+    <div><dt>Displays</dt><dd>Atomic DRM/KMS, 10-bit and HDR10 output, scaling and rotation per monitor, and opt-in tearing for fullscreen games.</dd></div>
+    <div><dt>Colour</dt><dd>Colour management is part of zwwm's own protocol. Apps mark HDR10, scRGB, Display P3 or ACES content with <a href="docs/colour.html">one request</a>.</dd></div>
+    <div><dt>Windows</dt><dd>Three layouts, floating and fullscreen windows, nine tags and an overview. Rules match windows by app ID or title.</dd></div>
+    <div><dt>X11 apps</dt><dd>Xwayland windows take part in layout, focus and the clipboard like any other. You can also build without it.</dd></div>
+    <div><dt>Screen sharing</dt><dd>Each frame is rendered on the GPU straight into PipeWire's buffer. zwwm has its own desktop portal backend.</dd></div>
+    <div><dt>Screenshots</dt><dd><code>zwwm-screenshot</code> takes a region, window or screen, or picks a colour. HDR screens can be saved as HDR images.</dd></div>
+    <div><dt>Touch</dt><dd>Touchscreens, on-screen keyboards, edge swipes, and a mobile mode that gives each app the whole screen.</dd></div>
+    <div><dt>Control</dt><dd><code>zwwmctl</code> prints state as JSON and streams changes. C++ plugins and external window managers can take over from there.</dd></div>
+    <div><dt>Session</dt><dd>Starts from a TTY or a display manager, and runs without systemd.</dd></div>
+  </dl>
+</section>
+
+<section class="band sky" id="animations">
+  <h2>Shape every animation</h2>
+  <p class="lead">Opening, closing, moving, fading, switching tags and the overview can each have their own curve. This editor uses the same maths as zwwm and writes the config for you.</p>
+  <div class="lab">
+    <div class="controls">
+      <div class="seg wrap" id="types" role="group" aria-label="Curve type"></div>
+      <div id="sliders"></div>
+      <button class="button" id="play">Play again</button>
+    </div>
+    <div class="plot">
+      <svg id="curve" role="img" aria-label="Animation progress over time"></svg>
+      <div class="track" aria-hidden="true"><i id="mover"></i></div>
+    </div>
+    <div class="code"><pre id="curve-code"></pre></div>
+  </div>
+</section>
+
+<section class="band" id="config">
+  <h2>Save the file and it's live</h2>
+  <div class="split">
+    <div>
+      <p>Settings live in <code>~/.config/zwwm/config.zw</code>. zwwm applies the file each time you save it. If there's a mistake, it shows an error and keeps the last config that worked.</p>
+      <p>Split it with imports, reuse values with variables, and check a file without starting a session with <code>zwwm --check-config</code>.</p>
+      <p>Window, border, shadow and background effects are plain Vulkan GLSL files you can edit. If one of them fails to compile, the old shaders keep running.</p>
+      <p class="note">The config format can still change between releases. Settings and defaults may be renamed.</p>
+      <p class="links"><a href="docs/config-files.html">Configuration docs</a><a href="docs/shaders.html">Shader docs</a><a href="docs/plugins.html">Plugin docs</a></p>
+    </div>
+    <div class="code"><pre>TERMINAL = "ghostty"
+MOD = "Mod4"
+
+bind = $MOD, Return, exec, $TERMINAL
+bind = $MOD, Q, killactive, ""
+bind = , Print, exec, "zwwm-screenshot"
+
+layout = {
+  default = "focus-fibonacci"
+  outer-gap = 16
+  inner-gap = 12
+}
+
+outputs = {
+  "DP-1" = { mode = "2560x1440@144" hdr = true }
+  "eDP-1" = { scale-per-mille = 1500 }
+}
+
+rule = {
+  match = { title = "Picture-in-Picture" }
+  set = { floating = true size = "30%x30%" }
+}</pre></div>
+  </div>
+</section>
+
+<section class="band dark" id="install">
+  <h2>Install zwwm 1.3.1</h2>
+  <p class="lead">Arch, Fedora and Void packages are for x86_64. <a href="https://github.com/zwwmWM/zwwm/releases/tag/1.3.1">Download the <code>zwwm</code> and <code>vw</code> files for your system</a>, then run the command in that folder.</p>
+  <div class="installs">
+    <article><h3>Arch Linux</h3><div class="code"><pre>sudo pacman -U vw-*.pkg.tar.zst \
+  zwwm-*.pkg.tar.zst</pre></div></article>
+    <article><h3>Fedora 45</h3><div class="code"><pre>sudo dnf install ./vw-0*.rpm \
+  ./zwwm-*.rpm</pre></div></article>
+    <article><h3>Void Linux (glibc)</h3><div class="code"><pre>xbps-rindex -a *.xbps
+sudo xbps-install -R . zwwm</pre></div></article>
+    <article><h3>NixOS</h3><p>Add the flake input, then import the module.</p><div class="code"><pre>inputs.zwwm.url = "github:zwwmWM/zwwm";
+
+# in your system's modules
+zwwm.nixosModules.default
+{ programs.zwwm.enable = true; }</pre></div></article>
+    <article class="wide"><h3>From source</h3><p>Needs clang 19 or newer and libstdc++ 14 or newer. <code>nix develop</code> provides the build tools.</p><div class="code"><pre>git clone https://github.com/zwwmWM/zwwm
+cd zwwm
+nix develop
+CC=clang CXX=clang++ meson setup build-meson --buildtype=release --prefix=/usr -Dxwayland=true
+meson compile -C build-meson -j2
+sudo meson install -C build-meson</pre></div></article>
+  </div>
+
+  <div class="split first">
+    <div>
+      <h3>First start</h3>
+      <p>Choose zwwm in your display manager, or run <code>zwwm-session</code> from a TTY.</p>
+      <p>The default config opens <code>ghostty</code> as the terminal and <code>fuzzel</code> as the launcher. Install them, or change both names at the top of the config first.</p>
+      <p><strong>NVIDIA:</strong> load the driver with <code>nvidia-drm.modeset=1</code>. Version 555 or newer adds explicit sync, which prevents flicker.</p>
+      <p><strong>Debian 13</strong> isn't supported for now because its libraries are too old. <strong>FreeBSD</strong> builds are experimental and untested on real hardware.</p>
+      <p class="links"><a href="docs/build.html">All build options</a><a href="docs/troubleshooting.html">Troubleshooting</a></p>
+    </div>
+    <table>
+      <caption>Default keys</caption>
+      <tbody>
+        <tr><th scope="row"><kbd>Super</kbd> <kbd>Enter</kbd></th><td>Terminal</td></tr>
+        <tr><th scope="row"><kbd>Super</kbd> <kbd>D</kbd></th><td>Launcher</td></tr>
+        <tr><th scope="row"><kbd>Super</kbd> <kbd>Q</kbd></th><td>Close window</td></tr>
+        <tr><th scope="row"><kbd>Super</kbd> <kbd>F</kbd></th><td>Float or tile</td></tr>
+        <tr><th scope="row"><kbd>Super</kbd> <kbd>M</kbd></th><td>Fullscreen</td></tr>
+        <tr><th scope="row"><kbd>Super</kbd> <kbd>Arrows</kbd></th><td>Move focus</td></tr>
+        <tr><th scope="row"><kbd>Super</kbd> <kbd>1</kbd>–<kbd>9</kbd></th><td>Switch tag</td></tr>
+        <tr><th scope="row"><kbd>Super</kbd> <kbd>Shift</kbd> <kbd>1</kbd>–<kbd>9</kbd></th><td>Move window to tag</td></tr>
+        <tr><th scope="row"><kbd>Super</kbd> <kbd>Shift</kbd> <kbd>Esc</kbd></th><td>Exit zwwm</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="band" id="community">
+  <div class="split">
+    <div>
+      <h2>Shells that support it</h2>
+      <p>zwwm draws windows, not panels. These desktop shells have native zwwm support:</p>
+      <ul class="big">
+        <li><a href="https://github.com/ORFLEM/just_enough_shell">Just Enough Shell</a><span>A modular desktop shell.</span></li>
+        <li><a href="https://github.com/binarylinuxx/dots">blxshell</a><span>A Material You shell built with Quickshell.</span></li>
+      </ul>
+    </div>
+    <div>
+      <h2>Help out</h2>
+      <p>Bug reports and small, focused pull requests are welcome. Open pull requests against <code>dev</code>, make sure both the Meson and CMake builds pass with clang, and test the change in a real session.</p>
+      <p>Pull requests must be written by a person. Ones generated by an LLM are declined.</p>
+      <p class="links"><a href="https://github.com/zwwmWM/zwwm/issues">Report a bug</a><a href="docs/contributing.html">Contributing guide</a></p>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="band">
+  <a class="mark" href="#main">zwwm</a>
+  <nav aria-label="Footer">
+    <a href="https://github.com/zwwmWM/zwwm/releases">Releases</a>
+    <a href="docs/changelog.html">Changelog</a>
+    <a href="docs/index.html">Docs</a>
+    <a href="https://github.com/zwwmWM/zwwm/blob/main/LICENSE">BSD 3-Clause</a>
+  </nav>
+</footer>
+<script src="main.js"></script>
+</body>
+</html>
