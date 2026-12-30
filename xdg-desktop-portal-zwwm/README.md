@@ -11,9 +11,9 @@ widgets in `zwwm-ui/`, on the same event loop as D-Bus (sd-bus) and capture.
 
 With [blxshell](https://github.com/binarylinuxx/blxshell)'s generated Matugen
 scheme (`~/.local/state/blxshell/matugen-colours.json`) the dialogs take its
-colours, in the mode and utility font set in `~/.config/blxshell/config.json`,
-and follow it live when the wallpaper or mode changes. Without it they keep a
-built-in dark palette.
+colours, with the mode, colour preset (Neutral, AMOLED, Mono), colour overrides
+and utility font set in `~/.config/blxshell/config.json`, and follow changes
+live. Without it they keep a built-in dark palette.
 
 ## Screenshot
 

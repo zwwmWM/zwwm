@@ -4,7 +4,7 @@
 
 #include <string>
 
-// Colours and font for zwwm's windows; follows blxshell's Matugen scheme and config when present.
+// Colours and font for zwwm's windows; follows blxshell's scheme, preset and overrides when present.
 namespace zwui {
 
 struct Theme {
@@ -24,7 +24,7 @@ struct Theme {
   std::string font = "sans-serif";
   float radius = 20.0F;
   bool dark = true;
-  // Colours come from blxshell's generated scheme.
+  // The accent comes from blxshell.
   bool generated = false;
 };
 

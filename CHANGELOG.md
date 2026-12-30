@@ -24,6 +24,14 @@ All notable changes to zwwm are documented here.
   `zwwm-session.target` after a SIGTERM or SIGHUP too, and keeps the default
   `XDG_DATA_DIRS` when none is set.
 
+### Portal and tools
+
+- The file chooser has fuzzy search through the folder and everything below it,
+  and its filters go by file contents.
+- Portal dialogs, `zwwm-screenshot` and `zwwm-notify` follow blxshell's colour
+  presets (Neutral, AMOLED, Mono) and colour overrides, not only its generated
+  scheme.
+
 ## 1.3.1 - 2026-12-22
 
 ### Compositor

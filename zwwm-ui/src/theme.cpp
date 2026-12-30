@@ -6,10 +6,15 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <initializer_list>
+#include <map>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <sys/inotify.h>
 #include <unistd.h>
+#include <utility>
 
 namespace zwui {
 namespace {
@@ -61,57 +66,145 @@ vw::Color with_alpha(vw::Color color, float alpha) {
   return color;
 }
 
+// Colours by blxshell's role names.
+using Roles = std::map<std::string, vw::Color, std::less<>>;
+using Pinned = std::initializer_list<std::pair<const char*, std::uint32_t>>;
+
+struct Settings {
+  bool dark = true;
+  std::string font;
+  std::string preset;
+  Roles overrides;
+};
+
+const nlohmann::json* member(const nlohmann::json& object, const char* key) {
+  if (!object.is_object()) return nullptr;
+  const auto found = object.find(key);
+  return found != object.end() ? &*found : nullptr;
+}
+
+std::string text_member(const nlohmann::json& object, const char* key) {
+  const nlohmann::json* value = member(object, key);
+  return value != nullptr && value->is_string() ? value->get<std::string>() : std::string{};
+}
+
+Settings load_settings() {
+  Settings settings;
+  const auto config = read_json(config_directory() / "config.json");
+  if (!config) return settings;
+  if (const auto* matugen = member(*config, "matugen")) settings.dark = text_member(*matugen, "mode") != "light";
+  const auto* appearance = member(*config, "appearance");
+  if (appearance == nullptr) return settings;
+  settings.font = text_member(*appearance, "fontUtility");
+  settings.preset = text_member(*appearance, "colourPreset");
+  if (const auto* overrides = member(*appearance, "colourOverrides"); overrides != nullptr && overrides->is_object())
+    for (const auto& [role, value] : overrides->items())
+      if (const auto colour = value.is_string() ? parse_hex(value.get<std::string>()) : std::nullopt)
+        settings.overrides[role] = *colour;
+  return settings;
+}
+
+// Matugen nests colours as colors.primary.dark.color; blxshell's are flat: {"primary": "#..."}.
+Roles load_scheme(bool dark) {
+  constexpr std::array<std::pair<const char*, const char*>, 16> names{{
+      {"primary", "primary"}, {"primaryText", "on_primary"}, {"primaryContainer", "primary_container"},
+      {"secondaryContainer", "secondary_container"}, {"error", "error"}, {"surface", "surface"},
+      {"surfaceContainer", "surface_container"}, {"surfaceContainerLow", "surface_container_low"},
+      {"surfaceContainerHigh", "surface_container_high"}, {"surfaceContainerHighest", "surface_container_highest"},
+      {"surfaceVariant", "surface_variant"}, {"text", "on_surface"}, {"textMuted", "on_surface_variant"},
+      {"outline", "outline"}, {"outlineVariant", "outline_variant"}, {"scrim", "scrim"}}};
+  Roles roles;
+  const auto scheme = read_json(state_directory() / "matugen-colours.json");
+  if (!scheme) return roles;
+  const nlohmann::json* colors = member(*scheme, "colors");
+  for (const auto& [flat, matugen] : names) {
+    std::string hex;
+    if (colors == nullptr) {
+      hex = text_member(*scheme, flat);
+    } else if (const auto* role = member(*colors, matugen)) {
+      if (const auto* variant = member(*role, dark ? "dark" : "light")) hex = text_member(*variant, "color");
+    }
+    if (const auto colour = parse_hex(hex)) roles[flat] = *colour;
+  }
+  // Without the basic roles this is not a scheme worth following.
+  if (!roles.contains("primary") || !roles.contains("surface") || !roles.contains("text")) return {};
+  const auto fall_back = [&roles](const char* role, const char* source) {
+    if (const auto found = roles.find(source); found != roles.end()) roles.try_emplace(role, found->second);
+  };
+  fall_back("secondaryContainer", "primaryContainer");
+  fall_back("outlineVariant", "outline");
+  fall_back("surfaceContainerLow", "surface");
+  fall_back("surfaceContainerHighest", "surfaceVariant");
+  return roles;
+}
+
+void pin(Roles& roles, Pinned colours) {
+  for (const auto& [role, value] : colours) roles[role] = vw::rgb(value);
+}
+
+// The scheme file lacks blxshell's presets; these values are from its style.cpp.
+void apply_preset(Roles& roles, const std::string& preset, bool dark) {
+  if (preset != "neutral" && preset != "amoled" && preset != "mono") return;
+  if (dark)
+    pin(roles, {{"surface", 0x131314}, {"surfaceContainerLow", 0x1b1b1c}, {"surfaceContainer", 0x1f1f20},
+                {"surfaceContainerHigh", 0x2a2a2b}, {"surfaceContainerHighest", 0x353536},
+                {"surfaceVariant", 0x444748}, {"text", 0xe5e2e1}, {"textMuted", 0xc4c7c7},
+                {"outline", 0x8e9192}, {"outlineVariant", 0x444748}});
+  else
+    pin(roles, {{"surface", 0xfdf8f8}, {"surfaceContainerLow", 0xf7f2f2}, {"surfaceContainer", 0xf1edec},
+                {"surfaceContainerHigh", 0xebe7e6}, {"surfaceContainerHighest", 0xe5e2e1},
+                {"surfaceVariant", 0xe0e3e3}, {"text", 0x1c1b1b}, {"textMuted", 0x444748},
+                {"outline", 0x747878}, {"outlineVariant", 0xc4c7c7}});
+  if (preset == "amoled" && dark) {
+    pin(roles, {{"surface", 0x000000}, {"surfaceContainerLow", 0x050505}, {"surfaceContainer", 0x0b0b0b},
+                {"surfaceContainerHigh", 0x131313}, {"surfaceContainerHighest", 0x1b1b1b},
+                {"surfaceVariant", 0x222222}, {"outlineVariant", 0x2c2c2c}});
+    for (const char* role : {"primaryContainer", "secondaryContainer"})
+      if (const auto found = roles.find(role); found != roles.end())
+        found->second = mix(vw::rgb(0x000000), found->second, 0.55F);
+  } else if (preset == "amoled") {
+    pin(roles, {{"surface", 0xffffff}, {"surfaceContainerLow", 0xfafafa}, {"surfaceContainer", 0xf4f4f4},
+                {"surfaceContainerHigh", 0xeeeeee}, {"surfaceContainerHighest", 0xe8e8e8},
+                {"surfaceVariant", 0xe2e2e2}});
+  } else if (preset == "mono" && dark) {
+    pin(roles, {{"primary", 0xc6c6c6}, {"primaryText", 0x303030}, {"primaryContainer", 0x474747},
+                {"secondaryContainer", 0x474646}});
+  } else if (preset == "mono") {
+    pin(roles, {{"primary", 0x5e5e5e}, {"primaryText", 0xffffff}, {"primaryContainer", 0xe2e2e2},
+                {"secondaryContainer", 0xe4e2e1}});
+  }
+}
+
 Theme load() {
   Theme theme;
-  std::string mode = "dark";
-  if (const auto config = read_json(config_directory() / "config.json"); config && config->is_object()) {
-    if (const auto matugen = config->find("matugen"); matugen != config->end() && matugen->is_object())
-      mode = matugen->value("mode", mode);
-    if (const auto appearance = config->find("appearance"); appearance != config->end() && appearance->is_object()) {
-      const std::string font = appearance->value("fontUtility", std::string{});
-      if (!font.empty()) theme.font = font;
-    }
-  }
-  theme.dark = mode != "light";
-  const auto scheme = read_json(state_directory() / "matugen-colours.json");
-  if (!scheme || !scheme->is_object()) return theme;
+  const Settings settings = load_settings();
+  theme.dark = settings.dark;
+  if (!settings.font.empty()) theme.font = settings.font;
 
-  // Matugen nests colours as colors.primary.dark.color; blxshell's are flat: {"primary": "#..."}.
-  const bool matugen = scheme->contains("colors");
-  const char* palette = mode == "light" ? "light" : "dark";
-  const auto role = [&](const char* matugen_name, const char* flat_name) -> std::optional<vw::Color> {
-    try {
-      if (matugen) {
-        const auto& colors = (*scheme)["colors"];
-        if (!colors.contains(matugen_name)) return std::nullopt;
-        return parse_hex(colors[matugen_name][palette].value("color", ""));
-      }
-      return parse_hex(scheme->value(flat_name, ""));
-    } catch (const std::exception&) {
-      return std::nullopt;
-    }
+  Roles roles = load_scheme(settings.dark);
+  apply_preset(roles, settings.preset, settings.dark);
+  for (const auto& [role, colour] : settings.overrides) roles[role] = colour;
+  if (roles.empty()) return theme;
+
+  const auto role = [&roles](const char* name, vw::Color fallback) {
+    const auto found = roles.find(name);
+    return found != roles.end() ? found->second : fallback;
   };
-  const auto primary = role("primary", "primary");
-  const auto surface = role("surface", "surface");
-  const auto text = role("on_surface", "text");
-  // Without the basic roles this is not a scheme worth following.
-  if (!primary || !surface || !text) return theme;
-
-  theme.generated = true;
-  theme.window = *surface;
-  theme.text = *text;
-  theme.accent = *primary;
-  theme.panel = role("surface_container_low", "surfaceContainerLow").value_or(mix(*surface, *text, 0.04F));
-  theme.raised = role("surface_container_high", "surfaceContainerHigh").value_or(mix(*surface, *text, 0.10F));
-  theme.hover = role("surface_container_highest", "surfaceContainerHighest").value_or(mix(*surface, *text, 0.16F));
-  theme.muted = role("on_surface_variant", "textMuted").value_or(mix(*text, *surface, 0.35F));
-  theme.border = role("outline_variant", "outlineVariant").value_or(mix(*surface, *text, 0.22F));
-  theme.on_accent = role("on_primary", "primaryText").value_or(*surface);
+  theme.generated = roles.contains("primary");
+  theme.window = role("surface", theme.window);
+  theme.text = role("text", theme.text);
+  theme.accent = role("primary", theme.accent);
+  theme.panel = role("surfaceContainerLow", mix(theme.window, theme.text, 0.04F));
+  theme.raised = role("surfaceContainerHigh", mix(theme.window, theme.text, 0.10F));
+  theme.hover = role("surfaceContainerHighest", mix(theme.window, theme.text, 0.16F));
+  theme.muted = role("textMuted", mix(theme.text, theme.window, 0.35F));
+  theme.border = role("outlineVariant", mix(theme.window, theme.text, 0.22F));
+  theme.on_accent = role("primaryText", theme.window);
   // Material's hover state layer: the content colour over the container at 8%.
   theme.accent_hover = mix(theme.accent, theme.on_accent, 0.08F);
-  theme.selection = role("secondary_container", "secondaryContainer").value_or(with_alpha(*primary, 0.25F));
-  theme.danger = role("error", "error").value_or(theme.danger);
-  theme.scrim = with_alpha(role("scrim", "scrim").value_or(vw::rgb(0x000000)), 0.55F);
+  theme.selection = role("secondaryContainer", with_alpha(theme.accent, 0.25F));
+  theme.danger = role("error", theme.danger);
+  theme.scrim = with_alpha(role("scrim", vw::rgb(0x000000)), 0.55F);
   return theme;
 }
 
