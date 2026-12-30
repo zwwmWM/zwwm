@@ -7,7 +7,7 @@ stdenvNoCC.mkDerivation {
   src = lib.fileset.toSource {
     root = ../.;
     fileset = lib.fileset.unions [
-      ../.version ../LICENSE ../THIRD_PARTY.md
+      ../.version ../LICENSE
       ../zwwm-protocols/protocols
       ../zwwm-protocols/zwwm-protocols.pc.in
     ];
@@ -24,7 +24,7 @@ stdenvNoCC.mkDerivation {
     (cd zwwm-protocols/protocols && find . -name '*.zxml') | while read -r zxml; do
       zwayland-scanner xml "zwwm-protocols/protocols/$zxml" "$out/share/zwwm-protocols/''${zxml%.zxml}.xml"
     done
-    cp LICENSE THIRD_PARTY.md "$out/share/doc/zwwm-protocols/"
+    cp LICENSE "$out/share/doc/zwwm-protocols/"
     substitute zwwm-protocols/zwwm-protocols.pc.in "$out/share/pkgconfig/zwwm-protocols.pc" \
       --subst-var-by prefix "$out" --subst-var-by version "$version"
     runHook postInstall

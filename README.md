@@ -157,6 +157,12 @@ Material You Quickshell shell with a native zwwm plugin.
 
 Clang 19+ is the only supported compiler; GCC fixes are low priority.
 
+# Contributing
+in short issues and PR's are welcomed. PR's goes through author's PR branch to dev for additional changes testing and thinkering only then changes are mainstream. messon,cmake builds must pass(CLANG only) PR are human authored only Pull requests generated automatically by an LLM(Like Claude) are straightup declined without discussion. 
+
+# Donations
+Any kind of donations right now out of question simply cuz im want do all the work there wont be donations untill community-side request
+
 ## License
 
 [BSD 3-Clause](LICENSE).

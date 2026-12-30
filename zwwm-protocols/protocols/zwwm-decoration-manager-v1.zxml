@@ -10,8 +10,8 @@ SPDX-License-Identifier: BSD-3-Clause
 /// Reports the compositor's preferred decoration mode. Clients use this
 /// information to enable or disable their titlebars, borders, and shadows.
 /// The compositor controls the selected mode and may reject a preference.
-/// This protocol is independent of KDE server-decoration. Clients should
-/// select either this protocol or xdg-decoration for an individual surface.
+/// Clients should select either this protocol or xdg-decoration for an
+/// individual surface.
 interface zwwm_decoration_manager_v1 version 1 {
   enum mode {
     client_side = 1,  ///< client draws decorations

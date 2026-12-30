@@ -30,10 +30,10 @@ Custom interpreters may use `zwwm-window-manager-v1` to apply typed runtime
 configuration transactions without parsing or generating `config.zw`.
 The protocol controls bindings, rules, input, keyboard, animations, output
 scale/transform, and shaders. Layout algorithms and placement are separate.
-See [the protocol guide](zwwm-protocols/README.md#external-configuration-interpreters).
+See [the protocol guide](zwwm-protocols/README.md#configuration).
 Version 2 also supports external window policy ownership and `external` bindings;
 `zwwm-layout-manager-v1` provides independent placement ownership. See
-[writing an external window manager](zwwm-protocols/README.md#writing-an-external-window-manager).
+[writing an external window manager](zwwm-protocols/README.md#external-window-managers).
 
 Comments begin with `--`:
 

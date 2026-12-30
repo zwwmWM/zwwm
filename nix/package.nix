@@ -49,7 +49,6 @@ stdenv.mkDerivation {
       ../CHANGELOG.md
       ../CONTRIBUTING.md
       ../LICENSE
-      ../THIRD_PARTY.md
       ../zwwm-session
       ../xdg-desktop-portal-zwwm
       ../zwwm-ui
