@@ -1,7 +1,7 @@
 #pragma once
 
 #include "zwwm/renderer/frame.hpp"
-#include "zwwm/renderer/scene.hpp"
+#include "zwwm/renderer/geometry.hpp"
 
 #include <cstdint>
 #include <array>
@@ -128,9 +128,6 @@ struct TagRootSample {
 };
 
 // Applies output-wide tag motion to one toplevel root.
-[[nodiscard]] TagRootSample transform_tag_root(renderer::Rect bounds, std::uint32_t output_width,
-                                                std::uint32_t output_height,
-                                                const TagTransitionSample& transition, bool outgoing);
 [[nodiscard]] TagRootSample transform_tag_root(renderer::FloatRect bounds, std::uint32_t output_width,
                                                 std::uint32_t output_height,
                                                 const TagTransitionSample& transition, bool outgoing);
@@ -145,7 +142,6 @@ class AnimationSystem {
   [[nodiscard]] std::optional<AnimationSample> sample(std::uint64_t id, std::uint64_t now_us) const;
   [[nodiscard]] bool active(std::uint64_t now_us) const;
   [[nodiscard]] bool retains(std::uint64_t id) const;
-  [[nodiscard]] std::vector<std::uint64_t> retained_ids() const;
   void start_tag_transition(int direction, std::uint64_t now_us);
   [[nodiscard]] std::optional<TagTransitionSample> tag_transition(std::uint64_t now_us) const;
   void remove(std::uint64_t id);

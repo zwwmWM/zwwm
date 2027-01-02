@@ -22,7 +22,7 @@ bool fail(std::string* error, std::string message) {
   return false;
 }
 
-std::string result_text(const char* operation, VkResult result) {
+std::string result_text(const char* operation, vk::Result result) {
   return std::string(operation) + " failed (VkResult " + std::to_string(static_cast<int>(result)) + ")";
 }
 
@@ -32,14 +32,14 @@ bool same_file(int left, int right) {
   return fstat(left, &a) == 0 && fstat(right, &b) == 0 && a.st_dev == b.st_dev && a.st_ino == b.st_ino;
 }
 
-std::uint32_t bytes_per_pixel(VkFormat format) {
+std::uint32_t bytes_per_pixel(vk::Format format) {
   switch (format) {
-    case VK_FORMAT_R8_UNORM:
+    case vk::Format::eR8Unorm:
       return 1;
-    case VK_FORMAT_B8G8R8A8_UNORM:
-    case VK_FORMAT_R8G8B8A8_UNORM:
-    case VK_FORMAT_A2R10G10B10_UNORM_PACK32:
-    case VK_FORMAT_A2B10G10R10_UNORM_PACK32:
+    case vk::Format::eB8G8R8A8Unorm:
+    case vk::Format::eR8G8B8A8Unorm:
+    case vk::Format::eA2R10G10B10UnormPack32:
+    case vk::Format::eA2B10G10R10UnormPack32:
       return 4;
     default:
       return 0;
@@ -53,24 +53,24 @@ void warn_sync_file_once(const char* operation) {
                  operation, std::strerror(errno));
 }
 
-constexpr VkImageSubresourceRange kColorRange{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, VK_REMAINING_ARRAY_LAYERS};
+constexpr vk::ImageSubresourceRange kColorRange{vk::ImageAspectFlagBits::eColor, 0, 1, 0, vk::RemainingArrayLayers};
 
 }  // namespace
 
 std::shared_ptr<Image> Image::create(std::shared_ptr<Device> device, std::uint32_t width, std::uint32_t height,
-                                     VkFormat format, VkImageUsageFlags usage, std::string* error) {
+                                     vk::Format format, vk::ImageUsageFlags usage, std::string* error) {
   return allocate(std::move(device), width, height, 1, false, format, usage, error);
 }
 
 std::shared_ptr<Image> Image::create_array(std::shared_ptr<Device> device, std::uint32_t width,
-                                           std::uint32_t height, std::uint32_t layers, VkFormat format,
-                                           VkImageUsageFlags usage, std::string* error) {
+                                           std::uint32_t height, std::uint32_t layers, vk::Format format,
+                                           vk::ImageUsageFlags usage, std::string* error) {
   return allocate(std::move(device), width, height, layers, true, format, usage, error);
 }
 
 std::shared_ptr<Image> Image::allocate(std::shared_ptr<Device> device, std::uint32_t width, std::uint32_t height,
-                                       std::uint32_t layers, bool array, VkFormat format,
-                                       VkImageUsageFlags usage, std::string* error) {
+                                       std::uint32_t layers, bool array, vk::Format format,
+                                       vk::ImageUsageFlags usage, std::string* error) {
   if (device == nullptr || width == 0 || height == 0 || layers == 0) {
     (void)fail(error, "Vulkan images need a device and positive dimensions");
     return nullptr;
@@ -86,46 +86,44 @@ std::shared_ptr<Image> Image::allocate(std::shared_ptr<Device> device, std::uint
   image->height_ = height;
   image->layers_ = layers;
   image->array_ = array;
-  image->usage_ = usage | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
-                  VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-  const VkDevice handle = image->device_->handle();
-  const VkImageCreateInfo info{
-      .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
-      .imageType = VK_IMAGE_TYPE_2D,
+  image->usage_ = usage | vk::ImageUsageFlagBits::eSampled | vk::ImageUsageFlagBits::eTransferDst |
+                  vk::ImageUsageFlagBits::eTransferSrc;
+  const vk::Device handle = image->device_->handle();
+  const vk::ImageCreateInfo info{
+      .imageType = vk::ImageType::e2D,
       .format = format,
       .extent = {width, height, 1},
       .mipLevels = 1,
       .arrayLayers = layers,
-      .samples = VK_SAMPLE_COUNT_1_BIT,
-      .tiling = VK_IMAGE_TILING_OPTIMAL,
+      .samples = vk::SampleCountFlagBits::e1,
+      .tiling = vk::ImageTiling::eOptimal,
       .usage = image->usage_,
-      .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
-      .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+      .sharingMode = vk::SharingMode::eExclusive,
+      .initialLayout = vk::ImageLayout::eUndefined,
   };
-  if (const VkResult result = vkCreateImage(handle, &info, nullptr, &image->image_); result != VK_SUCCESS) {
+  if (const vk::Result result = handle.createImage(&info, nullptr, &image->image_); result != vk::Result::eSuccess) {
     (void)fail(error, result_text("vkCreateImage", result));
     return nullptr;
   }
-  VkMemoryRequirements requirements{};
-  vkGetImageMemoryRequirements(handle, image->image_, &requirements);
-  const auto type = image->device_->memory_type(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-  const auto any_type = type ? type : image->device_->memory_type(requirements.memoryTypeBits, 0);
+  vk::MemoryRequirements requirements{};
+  handle.getImageMemoryRequirements(image->image_, &requirements);
+  const auto type = image->device_->memory_type(requirements.memoryTypeBits, vk::MemoryPropertyFlagBits::eDeviceLocal);
+  const auto any_type = type ? type : image->device_->memory_type(requirements.memoryTypeBits, {});
   if (!any_type) {
     (void)fail(error, "no Vulkan memory type can hold the image");
     return nullptr;
   }
-  const VkMemoryAllocateInfo allocate_info{
-      .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+  const vk::MemoryAllocateInfo allocate_info{
       .allocationSize = requirements.size,
       .memoryTypeIndex = *any_type,
   };
-  VkDeviceMemory memory = VK_NULL_HANDLE;
-  if (const VkResult result = vkAllocateMemory(handle, &allocate_info, nullptr, &memory); result != VK_SUCCESS) {
+  vk::DeviceMemory memory = nullptr;
+  if (const vk::Result result = handle.allocateMemory(&allocate_info, nullptr, &memory); result != vk::Result::eSuccess) {
     (void)fail(error, result_text("vkAllocateMemory", result));
     return nullptr;
   }
   image->memory_.push_back(memory);
-  if (const VkResult result = vkBindImageMemory(handle, image->image_, memory, 0); result != VK_SUCCESS) {
+  if (const vk::Result result = handle.bindImageMemory(image->image_, memory, 0); result != vk::Result::eSuccess) {
     (void)fail(error, result_text("vkBindImageMemory", result));
     return nullptr;
   }
@@ -134,7 +132,7 @@ std::shared_ptr<Image> Image::allocate(std::shared_ptr<Device> device, std::uint
 }
 
 std::shared_ptr<Image> Image::import_dmabuf(std::shared_ptr<Device> device, const DmabufAttributes& attributes,
-                                            VkImageUsageFlags usage, std::string* error) {
+                                            vk::ImageUsageFlags usage, std::string* error) {
   if (device == nullptr || !device->dmabuf_import()) {
     (void)fail(error, "the Vulkan device cannot import DMA-BUFs");
     return nullptr;
@@ -155,15 +153,15 @@ std::shared_ptr<Image> Image::import_dmabuf(std::shared_ptr<Device> device, cons
   std::uint64_t modifier = attributes.planes.front().modifier;
   if (modifier == DRM_FORMAT_MOD_INVALID) modifier = DRM_FORMAT_MOD_LINEAR;
   const DmabufModifier* layout = format->find(modifier);
-  const bool wants_sample = (usage & VK_IMAGE_USAGE_SAMPLED_BIT) != 0;
-  const bool wants_render = (usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) != 0;
+  const bool wants_sample = static_cast<bool>(usage & vk::ImageUsageFlagBits::eSampled);
+  const bool wants_render = static_cast<bool>(usage & vk::ImageUsageFlagBits::eColorAttachment);
   if (layout == nullptr || (wants_sample && !layout->sampled) || (wants_render && !layout->render)) {
     char text[64]{};
     std::snprintf(text, sizeof(text), "modifier 0x%016llx", static_cast<unsigned long long>(modifier));
     (void)fail(error, std::string(text) + " is not importable for this use");
     return nullptr;
   }
-  const VkExtent2D limit = wants_render ? layout->render_extent : layout->sampled_extent;
+  const vk::Extent2D limit = wants_render ? layout->render_extent : layout->sampled_extent;
   if (attributes.width > limit.width || attributes.height > limit.height) {
     (void)fail(error, "DMA-BUF exceeds the importable image size");
     return nullptr;
@@ -187,68 +185,65 @@ std::shared_ptr<Image> Image::import_dmabuf(std::shared_ptr<Device> device, cons
   image->height_ = attributes.height;
   image->usage_ = usage;
   image->external_ = true;
-  const VkDevice handle = image->device_->handle();
+  const vk::Device handle = image->device_->handle();
 
-  std::vector<VkSubresourceLayout> planes(plane_count);
+  std::vector<vk::SubresourceLayout> planes(plane_count);
   for (std::uint32_t plane = 0; plane < plane_count; ++plane)
-    planes[plane] = {.offset = attributes.planes[plane].offset, .rowPitch = attributes.planes[plane].stride};
-  const VkImageDrmFormatModifierExplicitCreateInfoEXT explicit_modifier{
-      .sType = VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_EXPLICIT_CREATE_INFO_EXT,
+    planes[plane] = vk::SubresourceLayout{.offset = attributes.planes[plane].offset,
+                                          .rowPitch = attributes.planes[plane].stride};
+  const vk::ImageDrmFormatModifierExplicitCreateInfoEXT explicit_modifier{
       .drmFormatModifier = modifier,
       .drmFormatModifierPlaneCount = plane_count,
       .pPlaneLayouts = planes.data(),
   };
-  const VkExternalMemoryImageCreateInfo external{
-      .sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO,
+  const vk::ExternalMemoryImageCreateInfo external{
       .pNext = &explicit_modifier,
-      .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT,
+      .handleTypes = vk::ExternalMemoryHandleTypeFlagBits::eDmaBufEXT,
   };
-  const VkImageCreateInfo info{
-      .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+  const vk::ImageCreateInfo info{
       .pNext = &external,
-      .flags = disjoint ? static_cast<VkImageCreateFlags>(VK_IMAGE_CREATE_DISJOINT_BIT) : 0U,
-      .imageType = VK_IMAGE_TYPE_2D,
+      .flags = disjoint ? vk::ImageCreateFlags{vk::ImageCreateFlagBits::eDisjoint} : vk::ImageCreateFlags{},
+      .imageType = vk::ImageType::e2D,
       .format = format->format,
       .extent = {attributes.width, attributes.height, 1},
       .mipLevels = 1,
       .arrayLayers = 1,
-      .samples = VK_SAMPLE_COUNT_1_BIT,
-      .tiling = VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT,
+      .samples = vk::SampleCountFlagBits::e1,
+      .tiling = vk::ImageTiling::eDrmFormatModifierEXT,
       .usage = usage,
-      .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
-      .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+      .sharingMode = vk::SharingMode::eExclusive,
+      .initialLayout = vk::ImageLayout::eUndefined,
   };
-  if (const VkResult result = vkCreateImage(handle, &info, nullptr, &image->image_); result != VK_SUCCESS) {
+  if (const vk::Result result = handle.createImage(&info, nullptr, &image->image_); result != vk::Result::eSuccess) {
     (void)fail(error, result_text("vkCreateImage(DMA-BUF)", result));
     return nullptr;
   }
 
   const std::uint32_t memory_count = disjoint ? plane_count : 1U;
-  std::vector<VkBindImageMemoryInfo> binds(memory_count);
-  std::vector<VkBindImagePlaneMemoryInfo> plane_binds(memory_count);
+  std::vector<vk::BindImageMemoryInfo> binds(memory_count);
+  std::vector<vk::BindImagePlaneMemoryInfo> plane_binds(memory_count);
   for (std::uint32_t index = 0; index < memory_count; ++index) {
     const int fd = attributes.planes[index].fd;
-    VkMemoryFdPropertiesKHR fd_properties{.sType = VK_STRUCTURE_TYPE_MEMORY_FD_PROPERTIES_KHR};
-    if (const VkResult result = image->device_->get_memory_fd_properties(
-            handle, VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT, fd, &fd_properties);
-        result != VK_SUCCESS) {
+    vk::MemoryFdPropertiesKHR fd_properties{};
+    if (const vk::Result result = handle.getMemoryFdPropertiesKHR(
+            vk::ExternalMemoryHandleTypeFlagBits::eDmaBufEXT, fd, &fd_properties, image->device_->extensions());
+        result != vk::Result::eSuccess) {
       (void)fail(error, result_text("vkGetMemoryFdPropertiesKHR", result));
       return nullptr;
     }
-    const auto aspect = static_cast<VkImageAspectFlagBits>(VK_IMAGE_ASPECT_MEMORY_PLANE_0_BIT_EXT << index);
-    const VkImagePlaneMemoryRequirementsInfo plane_requirements{
-        .sType = VK_STRUCTURE_TYPE_IMAGE_PLANE_MEMORY_REQUIREMENTS_INFO,
+    const auto aspect = static_cast<vk::ImageAspectFlagBits>(
+        static_cast<std::uint32_t>(vk::ImageAspectFlagBits::eMemoryPlane0EXT) << index);
+    const vk::ImagePlaneMemoryRequirementsInfo plane_requirements{
         .planeAspect = aspect,
     };
-    const VkImageMemoryRequirementsInfo2 requirements_info{
-        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_REQUIREMENTS_INFO_2,
+    const vk::ImageMemoryRequirementsInfo2 requirements_info{
         .pNext = disjoint ? &plane_requirements : nullptr,
         .image = image->image_,
     };
-    VkMemoryRequirements2 requirements{.sType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2};
-    vkGetImageMemoryRequirements2(handle, &requirements_info, &requirements);
+    vk::MemoryRequirements2 requirements{};
+    handle.getImageMemoryRequirements2(&requirements_info, &requirements);
     const auto type = image->device_->memory_type(
-        requirements.memoryRequirements.memoryTypeBits & fd_properties.memoryTypeBits, 0);
+        requirements.memoryRequirements.memoryTypeBits & fd_properties.memoryTypeBits, {});
     if (!type) {
       (void)fail(error, "no Vulkan memory type can import the DMA-BUF");
       return nullptr;
@@ -258,38 +253,34 @@ std::shared_ptr<Image> Image::import_dmabuf(std::shared_ptr<Device> device, cons
       (void)fail(error, std::string("could not duplicate DMA-BUF fd: ") + std::strerror(errno));
       return nullptr;
     }
-    const VkMemoryDedicatedAllocateInfo dedicated{
-        .sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO,
+    const vk::MemoryDedicatedAllocateInfo dedicated{
         .image = image->image_,
     };
-    const VkImportMemoryFdInfoKHR import{
-        .sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR,
+    const vk::ImportMemoryFdInfoKHR import{
         .pNext = disjoint ? nullptr : &dedicated,
-        .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT,
+        .handleType = vk::ExternalMemoryHandleTypeFlagBits::eDmaBufEXT,
         .fd = duplicated,
     };
-    const VkMemoryAllocateInfo allocate{
-        .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+    const vk::MemoryAllocateInfo allocate{
         .pNext = &import,
         .allocationSize = requirements.memoryRequirements.size,
         .memoryTypeIndex = *type,
     };
-    VkDeviceMemory memory = VK_NULL_HANDLE;
-    if (const VkResult result = vkAllocateMemory(handle, &allocate, nullptr, &memory); result != VK_SUCCESS) {
+    vk::DeviceMemory memory = nullptr;
+    if (const vk::Result result = handle.allocateMemory(&allocate, nullptr, &memory); result != vk::Result::eSuccess) {
       (void)close(duplicated);
       (void)fail(error, result_text("vkAllocateMemory(DMA-BUF)", result));
       return nullptr;
     }
     image->memory_.push_back(memory);
-    plane_binds[index] = {.sType = VK_STRUCTURE_TYPE_BIND_IMAGE_PLANE_MEMORY_INFO, .planeAspect = aspect};
-    binds[index] = {
-        .sType = VK_STRUCTURE_TYPE_BIND_IMAGE_MEMORY_INFO,
+    plane_binds[index] = vk::BindImagePlaneMemoryInfo{.planeAspect = aspect};
+    binds[index] = vk::BindImageMemoryInfo{
         .pNext = disjoint ? &plane_binds[index] : nullptr,
         .image = image->image_,
         .memory = memory,
     };
   }
-  if (const VkResult result = vkBindImageMemory2(handle, memory_count, binds.data()); result != VK_SUCCESS) {
+  if (const vk::Result result = handle.bindImageMemory2(memory_count, binds.data()); result != vk::Result::eSuccess) {
     (void)fail(error, result_text("vkBindImageMemory2(DMA-BUF)", result));
     return nullptr;
   }
@@ -307,121 +298,116 @@ std::shared_ptr<Image> Image::import_dmabuf(std::shared_ptr<Device> device, cons
 }
 
 Image::~Image() {
-  const VkDevice handle = device_ != nullptr ? device_->handle() : VK_NULL_HANDLE;
-  if (handle != VK_NULL_HANDLE) {
-    if (view_ != VK_NULL_HANDLE) vkDestroyImageView(handle, view_, nullptr);
-    if (image_ != VK_NULL_HANDLE) vkDestroyImage(handle, image_, nullptr);
-    for (const auto memory : memory_) vkFreeMemory(handle, memory, nullptr);
+  const vk::Device handle = device_ != nullptr ? device_->handle() : nullptr;
+  if (handle != nullptr) {
+    if (view_ != nullptr) handle.destroyImageView(view_, nullptr);
+    if (image_ != nullptr) handle.destroyImage(image_, nullptr);
+    for (const auto memory : memory_) handle.freeMemory(memory, nullptr);
   }
   for (const int fd : dmabuf_fds_) (void)close(fd);
 }
 
 bool Image::create_view(bool opaque, std::string* error) {
-  const VkImageViewCreateInfo info{
-      .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+  const vk::ImageViewCreateInfo info{
       .image = image_,
-      .viewType = array_ ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D,
+      .viewType = array_ ? vk::ImageViewType::e2DArray : vk::ImageViewType::e2D,
       .format = format_,
-      .components = {VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY,
-                     opaque ? VK_COMPONENT_SWIZZLE_ONE : VK_COMPONENT_SWIZZLE_IDENTITY},
+      .components = {vk::ComponentSwizzle::eIdentity, vk::ComponentSwizzle::eIdentity, vk::ComponentSwizzle::eIdentity,
+                     opaque ? vk::ComponentSwizzle::eOne : vk::ComponentSwizzle::eIdentity},
       .subresourceRange = kColorRange,
   };
-  if (const VkResult result = vkCreateImageView(device_->handle(), &info, nullptr, &view_); result != VK_SUCCESS)
+  if (const vk::Result result = device_->handle().createImageView(&info, nullptr, &view_); result != vk::Result::eSuccess)
     return fail(error, result_text("vkCreateImageView", result));
   return true;
 }
 
-void Image::transition(VkCommandBuffer commands, VkImageLayout layout, bool discard) {
-  VkImageMemoryBarrier2 barrier{
-      .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-      .srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-      .srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT,
-      .dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-      .dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,
-      .oldLayout = discard ? VK_IMAGE_LAYOUT_UNDEFINED : layout_,
+void Image::transition(vk::CommandBuffer commands, vk::ImageLayout layout, bool discard) {
+  vk::ImageMemoryBarrier2 barrier{
+      .srcStageMask = vk::PipelineStageFlagBits2::eAllCommands,
+      .srcAccessMask = vk::AccessFlagBits2::eMemoryWrite,
+      .dstStageMask = vk::PipelineStageFlagBits2::eAllCommands,
+      .dstAccessMask = vk::AccessFlagBits2::eMemoryRead | vk::AccessFlagBits2::eMemoryWrite,
+      .oldLayout = discard ? vk::ImageLayout::eUndefined : layout_,
       .newLayout = layout,
-      .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-      .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+      .srcQueueFamilyIndex = vk::QueueFamilyIgnored,
+      .dstQueueFamilyIndex = vk::QueueFamilyIgnored,
       .image = image_,
       .subresourceRange = kColorRange,
   };
   if (external_ && !owned_) {
     // Foreign contents stay in GENERAL; ALL_COMMANDS chains the acquire after the fence wait.
-    barrier.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-    barrier.srcAccessMask = VK_ACCESS_2_NONE;
-    barrier.oldLayout = discard ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_GENERAL;
+    barrier.srcStageMask = vk::PipelineStageFlagBits2::eAllCommands;
+    barrier.srcAccessMask = vk::AccessFlagBits2::eNone;
+    barrier.oldLayout = discard ? vk::ImageLayout::eUndefined : vk::ImageLayout::eGeneral;
     barrier.srcQueueFamilyIndex = device_->foreign_queue_family();
     barrier.dstQueueFamilyIndex = device_->queue_family();
     owned_ = true;
   }
-  const VkDependencyInfo dependency{
-      .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+  const vk::DependencyInfo dependency{
       .imageMemoryBarrierCount = 1,
       .pImageMemoryBarriers = &barrier,
   };
-  vkCmdPipelineBarrier2(commands, &dependency);
+  commands.pipelineBarrier2(&dependency);
   layout_ = layout;
   transitioned_ = true;
 }
 
-void Image::release(VkCommandBuffer commands) {
+void Image::release(vk::CommandBuffer commands) {
   if (!external_ || !owned_) return;
-  const VkImageMemoryBarrier2 barrier{
-      .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-      .srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-      .srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT,
-      .dstStageMask = VK_PIPELINE_STAGE_2_NONE,
-      .dstAccessMask = VK_ACCESS_2_NONE,
+  const vk::ImageMemoryBarrier2 barrier{
+      .srcStageMask = vk::PipelineStageFlagBits2::eAllCommands,
+      .srcAccessMask = vk::AccessFlagBits2::eMemoryWrite,
+      .dstStageMask = vk::PipelineStageFlagBits2::eNone,
+      .dstAccessMask = vk::AccessFlagBits2::eNone,
       .oldLayout = layout_,
-      .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+      .newLayout = vk::ImageLayout::eGeneral,
       .srcQueueFamilyIndex = device_->queue_family(),
       .dstQueueFamilyIndex = device_->foreign_queue_family(),
       .image = image_,
       .subresourceRange = kColorRange,
   };
-  const VkDependencyInfo dependency{
-      .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+  const vk::DependencyInfo dependency{
       .imageMemoryBarrierCount = 1,
       .pImageMemoryBarriers = &barrier,
   };
-  vkCmdPipelineBarrier2(commands, &dependency);
-  layout_ = VK_IMAGE_LAYOUT_GENERAL;
+  commands.pipelineBarrier2(&dependency);
+  layout_ = vk::ImageLayout::eGeneral;
   owned_ = false;
 }
 
 bool Image::upload(std::span<const Region> regions, std::string* error) {
   const std::uint32_t texel = bytes_per_pixel(format_);
   if (texel == 0 || external_) return fail(error, "image does not accept uploads");
-  VkDeviceSize total = 0;
+  vk::DeviceSize total = 0;
   bool whole = false;
   for (const auto& region : regions) {
     if (region.width == 0 || region.height == 0) continue;
     if (region.data == nullptr || region.x > width_ || region.y > height_ || region.width > width_ - region.x ||
         region.height > height_ - region.y || region.layer >= layers_ || region.row_bytes < region.width * texel)
       return fail(error, "upload rectangle exceeds the image");
-    total = (total + 3U) / 4U * 4U + static_cast<VkDeviceSize>(region.width) * texel * region.height;
+    total = (total + 3U) / 4U * 4U + static_cast<vk::DeviceSize>(region.width) * texel * region.height;
     whole = whole || (layers_ == 1 && region.x == 0 && region.y == 0 && region.width == width_ &&
                       region.height == height_);
   }
   if (total == 0) return true;
   auto staging = device_->staging(total, error);
   if (staging == nullptr) return false;
-  std::vector<VkBufferImageCopy> copies;
+  std::vector<vk::BufferImageCopy> copies;
   copies.reserve(regions.size());
   auto* destination = static_cast<std::byte*>(staging->mapping);
-  VkDeviceSize offset = 0;
+  vk::DeviceSize offset = 0;
   for (const auto& region : regions) {
     if (region.width == 0 || region.height == 0) continue;
     // Buffer offsets must be multiples of the texel size and of 4.
     offset = (offset + 3U) / 4U * 4U;
-    const VkDeviceSize row_bytes = static_cast<VkDeviceSize>(region.width) * texel;
+    const vk::DeviceSize row_bytes = static_cast<vk::DeviceSize>(region.width) * texel;
     const auto* source = static_cast<const std::byte*>(region.data);
     for (std::uint32_t row = 0; row < region.height; ++row)
       std::memcpy(destination + offset + row * row_bytes, source + static_cast<std::size_t>(row) * region.row_bytes,
                   row_bytes);
     copies.push_back({
         .bufferOffset = offset,
-        .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, region.layer, 1},
+        .imageSubresource = {vk::ImageAspectFlagBits::eColor, 0, region.layer, 1},
         .imageOffset = {static_cast<std::int32_t>(region.x), static_cast<std::int32_t>(region.y), 0},
         .imageExtent = {region.width, region.height, 1},
     });
@@ -429,10 +415,10 @@ bool Image::upload(std::span<const Region> regions, std::string* error) {
   }
   Commands commands = device_->begin(error);
   if (!commands) return false;
-  transition(commands.get(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, whole || layout_ == VK_IMAGE_LAYOUT_UNDEFINED);
-  vkCmdCopyBufferToImage(commands.get(), staging->buffer, image_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                         static_cast<std::uint32_t>(copies.size()), copies.data());
-  transition(commands.get(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+  transition(commands.get(), vk::ImageLayout::eTransferDstOptimal, whole || layout_ == vk::ImageLayout::eUndefined);
+  commands.get().copyBufferToImage(staging->buffer, image_, vk::ImageLayout::eTransferDstOptimal,
+                                   static_cast<std::uint32_t>(copies.size()), copies.data());
+  transition(commands.get(), vk::ImageLayout::eShaderReadOnlyOptimal);
   commands.keep(std::move(staging));
   commands.keep(shared_from_this());
   return device_->submit(commands, nullptr, false, error);
@@ -454,33 +440,31 @@ bool Image::read(std::span<std::uint32_t> pixels, std::string* error) {
   if (staging == nullptr) return false;
   Commands commands = device_->begin(error);
   if (!commands) return false;
-  const VkImageLayout previous = layout_ == VK_IMAGE_LAYOUT_UNDEFINED || layout_ == VK_IMAGE_LAYOUT_GENERAL
-                                     ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : layout_;
-  transition(commands.get(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-  const VkBufferImageCopy region{
-      .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+  const vk::ImageLayout previous = layout_ == vk::ImageLayout::eUndefined || layout_ == vk::ImageLayout::eGeneral
+                                     ? vk::ImageLayout::eShaderReadOnlyOptimal : layout_;
+  transition(commands.get(), vk::ImageLayout::eTransferSrcOptimal);
+  const vk::BufferImageCopy region{
+      .imageSubresource = {vk::ImageAspectFlagBits::eColor, 0, 0, 1},
       .imageExtent = {width_, height_, 1},
   };
-  vkCmdCopyImageToBuffer(commands.get(), image_, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, staging->buffer, 1, &region);
+  commands.get().copyImageToBuffer(image_, vk::ImageLayout::eTransferSrcOptimal, staging->buffer, 1, &region);
   if (external_) release(commands.get());
   else transition(commands.get(), previous);
-  const VkBufferMemoryBarrier2 host{
-      .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2,
-      .srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT,
-      .srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT,
-      .dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT,
-      .dstAccessMask = VK_ACCESS_2_HOST_READ_BIT,
-      .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-      .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+  const vk::BufferMemoryBarrier2 host{
+      .srcStageMask = vk::PipelineStageFlagBits2::eCopy,
+      .srcAccessMask = vk::AccessFlagBits2::eTransferWrite,
+      .dstStageMask = vk::PipelineStageFlagBits2::eHost,
+      .dstAccessMask = vk::AccessFlagBits2::eHostRead,
+      .srcQueueFamilyIndex = vk::QueueFamilyIgnored,
+      .dstQueueFamilyIndex = vk::QueueFamilyIgnored,
       .buffer = staging->buffer,
-      .size = VK_WHOLE_SIZE,
+      .size = vk::WholeSize,
   };
-  const VkDependencyInfo dependency{
-      .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+  const vk::DependencyInfo dependency{
       .bufferMemoryBarrierCount = 1,
       .pBufferMemoryBarriers = &host,
   };
-  vkCmdPipelineBarrier2(commands.get(), &dependency);
+  commands.get().pipelineBarrier2(&dependency);
   commands.keep(staging);
   commands.keep(shared_from_this());
   if (!device_->submit(commands, nullptr, true, error)) return false;

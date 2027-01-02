@@ -31,10 +31,10 @@ namespace {
 
 namespace gl = detail::gl;
 
-constexpr VkFormat kTextureFormat = VK_FORMAT_B8G8R8A8_UNORM;
+constexpr vk::Format kTextureFormat = vk::Format::eB8G8R8A8Unorm;
 // Composition target for 10-bit outputs; Vulkan requires it to be renderable and blendable.
-constexpr VkFormat kDeepTargetFormat = VK_FORMAT_A2B10G10R10_UNORM_PACK32;
-constexpr VkDeviceSize kUniformChunk = 1U << 20U;
+constexpr vk::Format kDeepTargetFormat = vk::Format::eA2B10G10R10UnormPack32;
+constexpr vk::DeviceSize kUniformChunk = 1U << 20U;
 constexpr std::uint32_t kPoolSets = 256;
 constexpr std::uint32_t kMaximumTextures = 4096;
 
@@ -104,8 +104,8 @@ static_assert(offsetof(DrawData, target_rect) == 272);
 static_assert(offsetof(DrawData, color_matrix) == 320);
 static_assert(offsetof(DrawData, color_view) == 400);
 static_assert(sizeof(DrawData) == 656);
-constexpr VkDeviceSize kDrawSize = 656;
-constexpr VkFormat kPassFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
+constexpr vk::DeviceSize kDrawSize = 656;
+constexpr vk::Format kPassFormat = vk::Format::eR16G16B16A16Sfloat;
 
 void apply_color_transform(DrawData& data, const std::optional<ColorTransform>& transform,
                            std::int32_t view_table = 0) {
@@ -120,7 +120,7 @@ void apply_color_transform(DrawData& data, const std::optional<ColorTransform>& 
   data.color_view[1] = static_cast<float>(view_table);
 }
 
-VkFormat target_format(TargetFormat format) {
+vk::Format target_format(TargetFormat format) {
   if (format == TargetFormat::ten_bit) return kDeepTargetFormat;
   if (format == TargetFormat::extended) return kPassFormat;
   return kTextureFormat;
@@ -292,31 +292,31 @@ bool load_png(const std::string& path, std::vector<std::uint32_t>* pixels, std::
 }
 
 struct Program {
-  VkDevice device = VK_NULL_HANDLE;
-  VkShaderModule vertex = VK_NULL_HANDLE;
-  VkShaderModule fragment = VK_NULL_HANDLE;
+  vk::Device device = nullptr;
+  vk::ShaderModule vertex = nullptr;
+  vk::ShaderModule fragment = nullptr;
   ShaderRole role = ShaderRole::builtin;
-  VkBuffer config_buffer = VK_NULL_HANDLE;
-  VkDeviceMemory config_memory = VK_NULL_HANDLE;
-  VkDescriptorPool config_pool = VK_NULL_HANDLE;
-  VkDescriptorSet config_set = VK_NULL_HANDLE;
-  std::map<std::tuple<VkFormat, bool, int>, VkPipeline> pipelines;
+  vk::Buffer config_buffer = nullptr;
+  vk::DeviceMemory config_memory = nullptr;
+  vk::DescriptorPool config_pool = nullptr;
+  vk::DescriptorSet config_set = nullptr;
+  std::map<std::tuple<vk::Format, bool, int>, vk::Pipeline> pipelines;
   // Compute programs keep their module in `fragment` and use this pipeline instead.
   bool compute = false;
-  VkPipeline compute_pipeline = VK_NULL_HANDLE;
+  vk::Pipeline compute_pipeline = nullptr;
 
   Program() = default;
   Program(const Program&) = delete;
   Program& operator=(const Program&) = delete;
   ~Program() {
-    if (device == VK_NULL_HANDLE) return;
-    for (const auto& [_, pipeline] : pipelines) vkDestroyPipeline(device, pipeline, nullptr);
-    if (compute_pipeline != VK_NULL_HANDLE) vkDestroyPipeline(device, compute_pipeline, nullptr);
-    if (config_pool != VK_NULL_HANDLE) vkDestroyDescriptorPool(device, config_pool, nullptr);
-    if (config_buffer != VK_NULL_HANDLE) vkDestroyBuffer(device, config_buffer, nullptr);
-    if (config_memory != VK_NULL_HANDLE) vkFreeMemory(device, config_memory, nullptr);
-    if (fragment != VK_NULL_HANDLE) vkDestroyShaderModule(device, fragment, nullptr);
-    if (vertex != VK_NULL_HANDLE) vkDestroyShaderModule(device, vertex, nullptr);
+    if (device == nullptr) return;
+    for (const auto& [_, pipeline] : pipelines) device.destroyPipeline(pipeline, nullptr);
+    if (compute_pipeline != nullptr) device.destroyPipeline(compute_pipeline, nullptr);
+    if (config_pool != nullptr) device.destroyDescriptorPool(config_pool, nullptr);
+    if (config_buffer != nullptr) device.destroyBuffer(config_buffer, nullptr);
+    if (config_memory != nullptr) device.freeMemory(config_memory, nullptr);
+    if (fragment != nullptr) device.destroyShaderModule(fragment, nullptr);
+    if (vertex != nullptr) device.destroyShaderModule(vertex, nullptr);
   }
 };
 using ProgramRef = std::shared_ptr<Program>;
@@ -324,14 +324,14 @@ using ProgramRef = std::shared_ptr<Program>;
 // Recycled once the renderer holds the only reference again.
 struct Arena {
   struct Chunk {
-    VkBuffer buffer = VK_NULL_HANDLE;
-    VkDeviceMemory memory = VK_NULL_HANDLE;
+    vk::Buffer buffer = nullptr;
+    vk::DeviceMemory memory = nullptr;
     std::byte* mapping = nullptr;
-    VkDeviceSize size = 0;
-    VkDeviceSize used = 0;
+    vk::DeviceSize size = 0;
+    vk::DeviceSize used = 0;
   };
   vlk::Device* device = nullptr;
-  std::vector<VkDescriptorPool> pools;
+  std::vector<vk::DescriptorPool> pools;
   std::size_t pool = 0;
   std::vector<Chunk> chunks;
   std::size_t chunk = 0;
@@ -340,94 +340,89 @@ struct Arena {
   Arena(const Arena&) = delete;
   Arena& operator=(const Arena&) = delete;
   ~Arena() {
-    const VkDevice handle = device->handle();
-    for (const auto item : pools) vkDestroyDescriptorPool(handle, item, nullptr);
+    const vk::Device handle = device->handle();
+    for (const auto item : pools) handle.destroyDescriptorPool(item, nullptr);
     for (const auto& item : chunks) {
-      if (item.mapping != nullptr) vkUnmapMemory(handle, item.memory);
-      vkDestroyBuffer(handle, item.buffer, nullptr);
-      vkFreeMemory(handle, item.memory, nullptr);
+      if (item.mapping != nullptr) handle.unmapMemory(item.memory);
+      handle.destroyBuffer(item.buffer, nullptr);
+      handle.freeMemory(item.memory, nullptr);
     }
   }
 
   void reset() {
-    for (const auto item : pools) (void)vkResetDescriptorPool(device->handle(), item, 0);
+    for (const auto item : pools) (void)device->handle().resetDescriptorPool(item, {});
     for (auto& item : chunks) item.used = 0;
     pool = chunk = 0;
   }
 
-  VkDescriptorSet allocate(VkDescriptorSetLayout layout, std::uint32_t textures) {
+  vk::DescriptorSet allocate(vk::DescriptorSetLayout layout, std::uint32_t textures) {
     for (;; ++pool) {
       if (pool == pools.size()) {
-        const std::array<VkDescriptorPoolSize, 3> sizes{{
-            {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, kPoolSets},
-            {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, std::max(kPoolSets * 64U, textures)},
-            {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, kPoolSets},
+        const std::array<vk::DescriptorPoolSize, 3> sizes{{
+            {vk::DescriptorType::eUniformBufferDynamic, kPoolSets},
+            {vk::DescriptorType::eCombinedImageSampler, std::max(kPoolSets * 64U, textures)},
+            {vk::DescriptorType::eStorageImage, kPoolSets},
         }};
-        const VkDescriptorPoolCreateInfo info{
-            .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+        const vk::DescriptorPoolCreateInfo info{
             .maxSets = kPoolSets,
             .poolSizeCount = static_cast<std::uint32_t>(sizes.size()),
             .pPoolSizes = sizes.data(),
         };
-        VkDescriptorPool created = VK_NULL_HANDLE;
-        if (vkCreateDescriptorPool(device->handle(), &info, nullptr, &created) != VK_SUCCESS) return VK_NULL_HANDLE;
+        vk::DescriptorPool created = nullptr;
+        if (device->handle().createDescriptorPool(&info, nullptr, &created) != vk::Result::eSuccess) return nullptr;
         pools.push_back(created);
       }
-      const VkDescriptorSetVariableDescriptorCountAllocateInfo variable{
-          .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_VARIABLE_DESCRIPTOR_COUNT_ALLOCATE_INFO,
+      const vk::DescriptorSetVariableDescriptorCountAllocateInfo variable{
           .descriptorSetCount = 1,
           .pDescriptorCounts = &textures,
       };
-      const VkDescriptorSetAllocateInfo info{
-          .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+      const vk::DescriptorSetAllocateInfo info{
           .pNext = &variable,
           .descriptorPool = pools[pool],
           .descriptorSetCount = 1,
           .pSetLayouts = &layout,
       };
-      VkDescriptorSet set = VK_NULL_HANDLE;
-      const VkResult result = vkAllocateDescriptorSets(device->handle(), &info, &set);
-      if (result == VK_SUCCESS) return set;
-      if (result != VK_ERROR_OUT_OF_POOL_MEMORY && result != VK_ERROR_FRAGMENTED_POOL) return VK_NULL_HANDLE;
+      vk::DescriptorSet set = nullptr;
+      const vk::Result result = device->handle().allocateDescriptorSets(&info, &set);
+      if (result == vk::Result::eSuccess) return set;
+      if (result != vk::Result::eErrorOutOfPoolMemory && result != vk::Result::eErrorFragmentedPool) return nullptr;
     }
   }
 
-  std::optional<std::pair<VkBuffer, VkDeviceSize>> write(const void* data, VkDeviceSize size, VkDeviceSize padded) {
-    const VkDeviceSize alignment = std::max<VkDeviceSize>(device->limits().minUniformBufferOffsetAlignment, 16);
+  std::optional<std::pair<vk::Buffer, vk::DeviceSize>> write(const void* data, vk::DeviceSize size, vk::DeviceSize padded) {
+    const vk::DeviceSize alignment = std::max<vk::DeviceSize>(device->limits().minUniformBufferOffsetAlignment, 16);
     for (;; ++chunk) {
       if (chunk == chunks.size()) {
         Chunk created;
         created.size = std::max(kUniformChunk, padded);
-        const VkBufferCreateInfo info{
-            .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+        const vk::BufferCreateInfo info{
             .size = created.size,
-            .usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
-            .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+            .usage = vk::BufferUsageFlagBits::eUniformBuffer,
+            .sharingMode = vk::SharingMode::eExclusive,
         };
-        if (vkCreateBuffer(device->handle(), &info, nullptr, &created.buffer) != VK_SUCCESS) return std::nullopt;
-        VkMemoryRequirements requirements{};
-        vkGetBufferMemoryRequirements(device->handle(), created.buffer, &requirements);
+        if (device->handle().createBuffer(&info, nullptr, &created.buffer) != vk::Result::eSuccess) return std::nullopt;
+        vk::MemoryRequirements requirements{};
+        device->handle().getBufferMemoryRequirements(created.buffer, &requirements);
         const auto type = device->memory_type(requirements.memoryTypeBits,
-                                              VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                                              VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-        const VkMemoryAllocateInfo allocate{
-            .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+                                              vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent,
+                                              vk::MemoryPropertyFlagBits::eDeviceLocal);
+        const vk::MemoryAllocateInfo allocate{
             .allocationSize = requirements.size,
             .memoryTypeIndex = type.value_or(0),
         };
         void* mapping = nullptr;
-        if (!type || vkAllocateMemory(device->handle(), &allocate, nullptr, &created.memory) != VK_SUCCESS ||
-            vkBindBufferMemory(device->handle(), created.buffer, created.memory, 0) != VK_SUCCESS ||
-            vkMapMemory(device->handle(), created.memory, 0, VK_WHOLE_SIZE, 0, &mapping) != VK_SUCCESS) {
-          if (created.memory != VK_NULL_HANDLE) vkFreeMemory(device->handle(), created.memory, nullptr);
-          vkDestroyBuffer(device->handle(), created.buffer, nullptr);
+        if (!type || device->handle().allocateMemory(&allocate, nullptr, &created.memory) != vk::Result::eSuccess ||
+            device->handle().bindBufferMemory(created.buffer, created.memory, 0) != vk::Result::eSuccess ||
+            device->handle().mapMemory(created.memory, 0, vk::WholeSize, {}, &mapping) != vk::Result::eSuccess) {
+          if (created.memory != nullptr) device->handle().freeMemory(created.memory, nullptr);
+          device->handle().destroyBuffer(created.buffer, nullptr);
           return std::nullopt;
         }
         created.mapping = static_cast<std::byte*>(mapping);
         chunks.push_back(created);
       }
       auto& current = chunks[chunk];
-      const VkDeviceSize offset = (current.used + alignment - 1) / alignment * alignment;
+      const vk::DeviceSize offset = (current.used + alignment - 1) / alignment * alignment;
       if (offset + padded > current.size) continue;
       std::memcpy(current.mapping + offset, data, size);
       std::memset(current.mapping + offset + size, 0, padded - size);
@@ -446,14 +441,14 @@ struct Batch {
   // Entry 0 is the opaque black placeholder.
   std::vector<TextureRef> textures;
   std::unordered_map<const Texture*, std::int32_t> texture_indices;
-  VkDescriptorSet frame_set = VK_NULL_HANDLE;
-  VkBuffer frame_set_buffer = VK_NULL_HANDLE;
+  vk::DescriptorSet frame_set = nullptr;
+  vk::Buffer frame_set_buffer = nullptr;
   std::size_t frame_set_textures = 0;
   const Program* bound_config = nullptr;
   TextureRef target;
   bool rendering = false;
   std::optional<std::array<float, 4>> clear;
-  VkPipeline bound = VK_NULL_HANDLE;
+  vk::Pipeline bound = nullptr;
 };
 
 struct Snapshots {
@@ -467,13 +462,13 @@ struct Snapshots {
 
 struct VulkanRenderer::State {
   std::shared_ptr<vlk::Device> device;
-  VkSampler sampler = VK_NULL_HANDLE;
-  VkPipelineCache cache = VK_NULL_HANDLE;
-  VkDescriptorSetLayout frame_layout = VK_NULL_HANDLE;
-  VkDescriptorSetLayout config_layout = VK_NULL_HANDLE;
-  VkDescriptorSetLayout storage_layout = VK_NULL_HANDLE;
-  VkPipelineLayout layout = VK_NULL_HANDLE;
-  VkPipelineLayout compute_layout = VK_NULL_HANDLE;
+  vk::Sampler sampler = nullptr;
+  vk::PipelineCache cache = nullptr;
+  vk::DescriptorSetLayout frame_layout = nullptr;
+  vk::DescriptorSetLayout config_layout = nullptr;
+  vk::DescriptorSetLayout storage_layout = nullptr;
+  vk::PipelineLayout layout = nullptr;
+  vk::PipelineLayout compute_layout = nullptr;
   std::uint32_t maximum_textures = kMaximumTextures;
   std::vector<std::uint32_t> vertex_spirv;
   ProgramRef surface, glass, kawase;
@@ -497,15 +492,14 @@ struct VulkanRenderer::State {
   TextureRef wallpaper, pending_wallpaper;
   TextureRef overview_backdrop, pending_overview_backdrop;
   bool pending = false;
-  std::unordered_map<TextureHandle, TextureRef> textures;
   std::vector<std::shared_ptr<Arena>> arenas;
   std::vector<Snapshots> snapshots;
   std::uint64_t frame_counter = 0;
-  std::unordered_map<VkFormat, bool> blit_support;
+  std::unordered_map<vk::Format, bool> blit_support;
   std::map<const ViewTable*, std::pair<std::shared_ptr<const ViewTable>, TextureRef>> view_tables;
 
   std::optional<Batch> batch;
-  std::optional<VkRect2D> scissor;
+  std::optional<vk::Rect2D> scissor;
   bool warned_layout = false;
 
   ~State() {
@@ -517,7 +511,6 @@ struct VulkanRenderer::State {
     surface.reset();
     glass.reset();
     kawase.reset();
-    textures.clear();
     snapshots.clear();
     pass_targets.clear();
     arenas.clear();
@@ -527,79 +520,74 @@ struct VulkanRenderer::State {
     pending_overview_backdrop.reset();
     dummy.reset();
     device->wait_idle();
-    const VkDevice handle = device->handle();
-    if (layout != VK_NULL_HANDLE) vkDestroyPipelineLayout(handle, layout, nullptr);
-    if (compute_layout != VK_NULL_HANDLE) vkDestroyPipelineLayout(handle, compute_layout, nullptr);
-    if (storage_layout != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(handle, storage_layout, nullptr);
-    if (config_layout != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(handle, config_layout, nullptr);
-    if (frame_layout != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(handle, frame_layout, nullptr);
-    if (sampler != VK_NULL_HANDLE) vkDestroySampler(handle, sampler, nullptr);
-    if (cache != VK_NULL_HANDLE) vkDestroyPipelineCache(handle, cache, nullptr);
+    const vk::Device handle = device->handle();
+    if (layout != nullptr) handle.destroyPipelineLayout(layout, nullptr);
+    if (compute_layout != nullptr) handle.destroyPipelineLayout(compute_layout, nullptr);
+    if (storage_layout != nullptr) handle.destroyDescriptorSetLayout(storage_layout, nullptr);
+    if (config_layout != nullptr) handle.destroyDescriptorSetLayout(config_layout, nullptr);
+    if (frame_layout != nullptr) handle.destroyDescriptorSetLayout(frame_layout, nullptr);
+    if (sampler != nullptr) handle.destroySampler(sampler, nullptr);
+    if (cache != nullptr) handle.destroyPipelineCache(cache, nullptr);
   }
 
   bool create_layouts(std::string& error) {
-    const VkDevice handle = device->handle();
+    const vk::Device handle = device->handle();
     const auto& limits = device->limits();
     maximum_textures = std::min({kMaximumTextures, limits.maxPerStageDescriptorSamplers,
                                  limits.maxPerStageDescriptorSampledImages, limits.maxDescriptorSetSamplers,
                                  limits.maxDescriptorSetSampledImages});
-    const std::array<VkDescriptorSetLayoutBinding, 2> frame_bindings{{
-        {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1,
-         VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
-        {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, maximum_textures,
-         VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+    const std::array<vk::DescriptorSetLayoutBinding, 2> frame_bindings{{
+        {0, vk::DescriptorType::eUniformBufferDynamic, 1,
+         vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment | vk::ShaderStageFlagBits::eCompute, nullptr},
+        {1, vk::DescriptorType::eCombinedImageSampler, maximum_textures,
+         vk::ShaderStageFlagBits::eFragment | vk::ShaderStageFlagBits::eCompute, nullptr},
     }};
-    const std::array<VkDescriptorBindingFlags, 2> frame_flags{
-        0, VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_VARIABLE_DESCRIPTOR_COUNT_BIT};
-    const VkDescriptorSetLayoutBindingFlagsCreateInfo flags_info{
-        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO,
+    const std::array<vk::DescriptorBindingFlags, 2> frame_flags{
+        vk::DescriptorBindingFlags{},
+        vk::DescriptorBindingFlagBits::ePartiallyBound | vk::DescriptorBindingFlagBits::eVariableDescriptorCount};
+    const vk::DescriptorSetLayoutBindingFlagsCreateInfo flags_info{
         .bindingCount = static_cast<std::uint32_t>(frame_flags.size()),
         .pBindingFlags = frame_flags.data(),
     };
-    const VkDescriptorSetLayoutCreateInfo frame_info{
-        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+    const vk::DescriptorSetLayoutCreateInfo frame_info{
         .pNext = &flags_info,
         .bindingCount = static_cast<std::uint32_t>(frame_bindings.size()),
         .pBindings = frame_bindings.data(),
     };
-    const VkDescriptorSetLayoutBinding config_binding{0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1,
-                                                      VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT,
-                                                      nullptr};
-    const VkDescriptorSetLayoutCreateInfo config_info{
-        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+    const vk::DescriptorSetLayoutBinding config_binding{
+        0, vk::DescriptorType::eUniformBuffer, 1,
+        vk::ShaderStageFlagBits::eFragment | vk::ShaderStageFlagBits::eCompute, nullptr};
+    const vk::DescriptorSetLayoutCreateInfo config_info{
         .bindingCount = 1,
         .pBindings = &config_binding,
     };
-    const VkDescriptorSetLayoutBinding storage_binding{0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1,
-                                                       VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
-    const VkDescriptorSetLayoutCreateInfo storage_info{
-        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+    const vk::DescriptorSetLayoutBinding storage_binding{0, vk::DescriptorType::eStorageImage, 1,
+                                                         vk::ShaderStageFlagBits::eCompute, nullptr};
+    const vk::DescriptorSetLayoutCreateInfo storage_info{
         .bindingCount = 1,
         .pBindings = &storage_binding,
     };
-    if (vkCreateDescriptorSetLayout(handle, &frame_info, nullptr, &frame_layout) != VK_SUCCESS ||
-        vkCreateDescriptorSetLayout(handle, &config_info, nullptr, &config_layout) != VK_SUCCESS ||
-        vkCreateDescriptorSetLayout(handle, &storage_info, nullptr, &storage_layout) != VK_SUCCESS) {
+    if (handle.createDescriptorSetLayout(&frame_info, nullptr, &frame_layout) != vk::Result::eSuccess ||
+        handle.createDescriptorSetLayout(&config_info, nullptr, &config_layout) != vk::Result::eSuccess ||
+        handle.createDescriptorSetLayout(&storage_info, nullptr, &storage_layout) != vk::Result::eSuccess) {
       error = "could not create Vulkan descriptor set layouts";
       return false;
     }
-    const std::array<VkDescriptorSetLayout, 3> compute_sets{frame_layout, config_layout, storage_layout};
-    const VkPipelineLayoutCreateInfo compute_info{
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+    const std::array<vk::DescriptorSetLayout, 3> compute_sets{frame_layout, config_layout, storage_layout};
+    const vk::PipelineLayoutCreateInfo compute_info{
         .setLayoutCount = static_cast<std::uint32_t>(compute_sets.size()),
         .pSetLayouts = compute_sets.data(),
     };
-    if (vkCreatePipelineLayout(handle, &compute_info, nullptr, &compute_layout) != VK_SUCCESS) {
+    if (handle.createPipelineLayout(&compute_info, nullptr, &compute_layout) != vk::Result::eSuccess) {
       error = "could not create the Vulkan compute pipeline layout";
       return false;
     }
-    const std::array<VkDescriptorSetLayout, 2> sets{frame_layout, config_layout};
-    const VkPipelineLayoutCreateInfo layout_info{
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+    const std::array<vk::DescriptorSetLayout, 2> sets{frame_layout, config_layout};
+    const vk::PipelineLayoutCreateInfo layout_info{
         .setLayoutCount = static_cast<std::uint32_t>(sets.size()),
         .pSetLayouts = sets.data(),
     };
-    if (vkCreatePipelineLayout(handle, &layout_info, nullptr, &layout) != VK_SUCCESS) {
+    if (handle.createPipelineLayout(&layout_info, nullptr, &layout) != vk::Result::eSuccess) {
       error = "could not create the Vulkan pipeline layout";
       return false;
     }
@@ -616,13 +604,12 @@ struct VulkanRenderer::State {
     program->device = device->handle();
     program->role = role;
     program->compute = compute;
-    const auto module = [&](const std::vector<std::uint32_t>& code, VkShaderModule* out) {
-      const VkShaderModuleCreateInfo info{
-          .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+    const auto module = [&](const std::vector<std::uint32_t>& code, vk::ShaderModule* out) {
+      const vk::ShaderModuleCreateInfo info{
           .codeSize = code.size() * sizeof(std::uint32_t),
           .pCode = code.data(),
       };
-      return vkCreateShaderModule(device->handle(), &info, nullptr, out) == VK_SUCCESS;
+      return device->handle().createShaderModule(&info, nullptr, out) == vk::Result::eSuccess;
     };
     if ((!compute && !module(vertex_spirv, &program->vertex)) || !module(fragment.spirv, &program->fragment)) {
       error = "could not create a Vulkan shader module";
@@ -638,132 +625,118 @@ struct VulkanRenderer::State {
   }
 
   bool create_config(Program& program, const std::vector<std::byte>& bytes, std::string& error) {
-    const VkDevice handle = device->handle();
-    const VkBufferCreateInfo info{
-        .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+    const vk::Device handle = device->handle();
+    const vk::BufferCreateInfo info{
         .size = bytes.size(),
-        .usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
-        .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+        .usage = vk::BufferUsageFlagBits::eUniformBuffer,
+        .sharingMode = vk::SharingMode::eExclusive,
     };
-    if (vkCreateBuffer(handle, &info, nullptr, &program.config_buffer) != VK_SUCCESS) {
+    if (handle.createBuffer(&info, nullptr, &program.config_buffer) != vk::Result::eSuccess) {
       error = "could not create a shader config buffer";
       return false;
     }
-    VkMemoryRequirements requirements{};
-    vkGetBufferMemoryRequirements(handle, program.config_buffer, &requirements);
+    vk::MemoryRequirements requirements{};
+    handle.getBufferMemoryRequirements(program.config_buffer, &requirements);
     const auto type = device->memory_type(requirements.memoryTypeBits,
-                                          VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-    const VkMemoryAllocateInfo allocate{
-        .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+                                          vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent);
+    const vk::MemoryAllocateInfo allocate{
         .allocationSize = requirements.size,
         .memoryTypeIndex = type.value_or(0),
     };
     void* mapping = nullptr;
-    if (!type || vkAllocateMemory(handle, &allocate, nullptr, &program.config_memory) != VK_SUCCESS ||
-        vkBindBufferMemory(handle, program.config_buffer, program.config_memory, 0) != VK_SUCCESS ||
-        vkMapMemory(handle, program.config_memory, 0, VK_WHOLE_SIZE, 0, &mapping) != VK_SUCCESS) {
+    if (!type || handle.allocateMemory(&allocate, nullptr, &program.config_memory) != vk::Result::eSuccess ||
+        handle.bindBufferMemory(program.config_buffer, program.config_memory, 0) != vk::Result::eSuccess ||
+        handle.mapMemory(program.config_memory, 0, vk::WholeSize, {}, &mapping) != vk::Result::eSuccess) {
       error = "could not allocate shader config memory";
       return false;
     }
     std::memcpy(mapping, bytes.data(), bytes.size());
-    vkUnmapMemory(handle, program.config_memory);
-    const VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1};
-    const VkDescriptorPoolCreateInfo pool_info{
-        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+    handle.unmapMemory(program.config_memory);
+    const vk::DescriptorPoolSize size{vk::DescriptorType::eUniformBuffer, 1};
+    const vk::DescriptorPoolCreateInfo pool_info{
         .maxSets = 1,
         .poolSizeCount = 1,
         .pPoolSizes = &size,
     };
-    if (vkCreateDescriptorPool(handle, &pool_info, nullptr, &program.config_pool) != VK_SUCCESS) {
+    if (handle.createDescriptorPool(&pool_info, nullptr, &program.config_pool) != vk::Result::eSuccess) {
       error = "could not create a shader config descriptor pool";
       return false;
     }
-    const VkDescriptorSetAllocateInfo set_info{
-        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+    const vk::DescriptorSetAllocateInfo set_info{
         .descriptorPool = program.config_pool,
         .descriptorSetCount = 1,
         .pSetLayouts = &config_layout,
     };
-    if (vkAllocateDescriptorSets(handle, &set_info, &program.config_set) != VK_SUCCESS) {
+    if (handle.allocateDescriptorSets(&set_info, &program.config_set) != vk::Result::eSuccess) {
       error = "could not allocate a shader config descriptor set";
       return false;
     }
-    const VkDescriptorBufferInfo buffer{program.config_buffer, 0, bytes.size()};
-    const VkWriteDescriptorSet write{
-        .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+    const vk::DescriptorBufferInfo buffer{program.config_buffer, 0, bytes.size()};
+    const vk::WriteDescriptorSet write{
         .dstSet = program.config_set,
         .dstBinding = 0,
         .descriptorCount = 1,
-        .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+        .descriptorType = vk::DescriptorType::eUniformBuffer,
         .pBufferInfo = &buffer,
     };
-    vkUpdateDescriptorSets(handle, 1, &write, 0, nullptr);
+    handle.updateDescriptorSets(1, &write, 0, nullptr);
     return true;
   }
 
-  VkPipeline pipeline(Program& program, VkFormat format, bool blend_enabled, int specialization) {
+  vk::Pipeline pipeline(Program& program, vk::Format format, bool blend_enabled, int specialization) {
     const auto key = std::tuple{format, blend_enabled, specialization};
     if (const auto found = program.pipelines.find(key); found != program.pipelines.end()) return found->second;
-    const VkSpecializationMapEntry entry{0, 0, sizeof(std::int32_t)};
+    const vk::SpecializationMapEntry entry{0, 0, sizeof(std::int32_t)};
     const std::int32_t value = specialization;
-    const VkSpecializationInfo specialization_info{1, &entry, sizeof(value), &value};
-    const std::array<VkPipelineShaderStageCreateInfo, 2> stages{{
-        {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT,
-         .module = program.vertex, .pName = "main"},
-        {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
-         .module = program.fragment, .pName = "main", .pSpecializationInfo = &specialization_info},
+    const vk::SpecializationInfo specialization_info{1, &entry, sizeof(value), &value};
+    const std::array<vk::PipelineShaderStageCreateInfo, 2> stages{{
+        {.stage = vk::ShaderStageFlagBits::eVertex, .module = program.vertex, .pName = "main"},
+        {.stage = vk::ShaderStageFlagBits::eFragment, .module = program.fragment, .pName = "main",
+         .pSpecializationInfo = &specialization_info},
     }};
-    const VkPipelineVertexInputStateCreateInfo vertex_input{.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
-    const VkPipelineInputAssemblyStateCreateInfo assembly{
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
-        .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+    const vk::PipelineVertexInputStateCreateInfo vertex_input{};
+    const vk::PipelineInputAssemblyStateCreateInfo assembly{
+        .topology = vk::PrimitiveTopology::eTriangleList,
     };
-    const VkPipelineViewportStateCreateInfo viewport{
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
+    const vk::PipelineViewportStateCreateInfo viewport{
         .viewportCount = 1,
         .scissorCount = 1,
     };
-    const VkPipelineRasterizationStateCreateInfo raster{
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
-        .polygonMode = VK_POLYGON_MODE_FILL,
-        .cullMode = VK_CULL_MODE_NONE,
-        .frontFace = VK_FRONT_FACE_CLOCKWISE,
+    const vk::PipelineRasterizationStateCreateInfo raster{
+        .polygonMode = vk::PolygonMode::eFill,
+        .cullMode = vk::CullModeFlagBits::eNone,
+        .frontFace = vk::FrontFace::eClockwise,
         .lineWidth = 1.0F,
     };
-    const VkPipelineMultisampleStateCreateInfo multisample{
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
-        .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
+    const vk::PipelineMultisampleStateCreateInfo multisample{
+        .rasterizationSamples = vk::SampleCountFlagBits::e1,
     };
     // Premultiplied alpha over.
-    const VkPipelineColorBlendAttachmentState attachment{
-        .blendEnable = blend_enabled ? VK_TRUE : VK_FALSE,
-        .srcColorBlendFactor = VK_BLEND_FACTOR_ONE,
-        .dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
-        .colorBlendOp = VK_BLEND_OP_ADD,
-        .srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE,
-        .dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
-        .alphaBlendOp = VK_BLEND_OP_ADD,
-        .colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT |
-                          VK_COLOR_COMPONENT_A_BIT,
+    const vk::PipelineColorBlendAttachmentState attachment{
+        .blendEnable = blend_enabled ? vk::True : vk::False,
+        .srcColorBlendFactor = vk::BlendFactor::eOne,
+        .dstColorBlendFactor = vk::BlendFactor::eOneMinusSrcAlpha,
+        .colorBlendOp = vk::BlendOp::eAdd,
+        .srcAlphaBlendFactor = vk::BlendFactor::eOne,
+        .dstAlphaBlendFactor = vk::BlendFactor::eOneMinusSrcAlpha,
+        .alphaBlendOp = vk::BlendOp::eAdd,
+        .colorWriteMask = vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG | vk::ColorComponentFlagBits::eB |
+                          vk::ColorComponentFlagBits::eA,
     };
-    const VkPipelineColorBlendStateCreateInfo blend_state{
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
+    const vk::PipelineColorBlendStateCreateInfo blend_state{
         .attachmentCount = 1,
         .pAttachments = &attachment,
     };
-    constexpr std::array<VkDynamicState, 2> dynamic{VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
-    const VkPipelineDynamicStateCreateInfo dynamic_state{
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
+    constexpr std::array<vk::DynamicState, 2> dynamic{vk::DynamicState::eViewport, vk::DynamicState::eScissor};
+    const vk::PipelineDynamicStateCreateInfo dynamic_state{
         .dynamicStateCount = static_cast<std::uint32_t>(dynamic.size()),
         .pDynamicStates = dynamic.data(),
     };
-    const VkPipelineRenderingCreateInfo rendering{
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
+    const vk::PipelineRenderingCreateInfo rendering{
         .colorAttachmentCount = 1,
         .pColorAttachmentFormats = &format,
     };
-    const VkGraphicsPipelineCreateInfo info{
-        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+    const vk::GraphicsPipelineCreateInfo info{
         .pNext = &rendering,
         .stageCount = static_cast<std::uint32_t>(stages.size()),
         .pStages = stages.data(),
@@ -776,9 +749,9 @@ struct VulkanRenderer::State {
         .pDynamicState = &dynamic_state,
         .layout = layout,
     };
-    VkPipeline created = VK_NULL_HANDLE;
-    if (vkCreateGraphicsPipelines(device->handle(), cache, 1, &info, nullptr, &created) != VK_SUCCESS)
-      return VK_NULL_HANDLE;
+    vk::Pipeline created = nullptr;
+    if (device->handle().createGraphicsPipelines(cache, 1, &info, nullptr, &created) != vk::Result::eSuccess)
+      return nullptr;
     program.pipelines.emplace(key, created);
     return created;
   }
@@ -795,12 +768,12 @@ struct VulkanRenderer::State {
     return arena;
   }
 
-  bool supports_blit(VkFormat format) {
+  bool supports_blit(vk::Format format) {
     const auto found = blit_support.find(format);
     if (found != blit_support.end()) return found->second;
-    VkFormatProperties properties{};
-    vkGetPhysicalDeviceFormatProperties(device->physical(), format, &properties);
-    const bool supported = (properties.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_SRC_BIT) != 0;
+    vk::FormatProperties properties{};
+    device->physical().getFormatProperties(format, &properties);
+    const bool supported = static_cast<bool>(properties.optimalTilingFeatures & vk::FormatFeatureFlagBits::eBlitSrc);
     blit_support.emplace(format, supported);
     return supported;
   }
@@ -820,8 +793,8 @@ struct VulkanRenderer::State {
   }
 
   TextureRef make_target(std::uint32_t width, std::uint32_t height, std::string* error = nullptr,
-                         VkFormat format = kTextureFormat) {
-    return vlk::Image::create(device, width, height, format, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, error);
+                         vk::Format format = kTextureFormat) {
+    return vlk::Image::create(device, width, height, format, vk::ImageUsageFlagBits::eColorAttachment, error);
   }
 
   void keep(const TextureRef& texture) {
@@ -833,7 +806,7 @@ struct VulkanRenderer::State {
     // A requested clear must land even when no draw follows it.
     if (!batch->rendering && batch->clear && batch->target != nullptr) ensure_rendering();
     if (!batch->rendering) return;
-    vkCmdEndRendering(batch->commands.get());
+    batch->commands.get().endRendering();
     batch->rendering = false;
   }
 
@@ -842,26 +815,26 @@ struct VulkanRenderer::State {
     if (!batch || texture == nullptr) return;
     keep(texture);
     if (texture->external()) {
-      if (texture->acquired() && texture->layout() == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) return;
+      if (texture->acquired() && texture->layout() == vk::ImageLayout::eShaderReadOnlyOptimal) return;
       const bool first = !texture->acquired();
-      texture->transition(batch->commands.get(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+      texture->transition(batch->commands.get(), vk::ImageLayout::eShaderReadOnlyOptimal);
       if (first) {
         batch->externals.push_back(texture);
         if (texture->has_dmabuf()) {
           (void)batch->commands.wait_sync_file(texture->export_sync_file(false),
-                                               VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
+                                               vk::PipelineStageFlagBits2::eFragmentShader);
           batch->reads.push_back(texture);
         }
       }
       return;
     }
-    if (texture->layout() != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
-      texture->transition(batch->commands.get(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    if (texture->layout() != vk::ImageLayout::eShaderReadOnlyOptimal)
+      texture->transition(batch->commands.get(), vk::ImageLayout::eShaderReadOnlyOptimal);
   }
 
   std::int32_t texture_index(const TextureRef& texture) {
     if (texture == nullptr) return 0;
-    if (!texture->acquired() || texture->layout() != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
+    if (!texture->acquired() || texture->layout() != vk::ImageLayout::eShaderReadOnlyOptimal) {
       if (!warned_layout) {
         warned_layout = true;
         std::fputs("zwwm: vulkan renderer sampled an unprepared texture; substituting black\n", stderr);
@@ -884,7 +857,7 @@ struct VulkanRenderer::State {
     auto found = view_tables.find(table.get());
     if (found == view_tables.end()) {
       std::string error;
-      auto image = vlk::Image::create(device, table->width, table->height, kTextureFormat, 0, &error);
+      auto image = vlk::Image::create(device, table->width, table->height, kTextureFormat, {}, &error);
       if (image == nullptr || !image->upload(table->words.data(), table->width, 0, 0, table->width, table->height,
                                              &error)) {
         std::fprintf(stderr, "zwwm: could not upload a color view table: %s\n", error.c_str());
@@ -901,93 +874,89 @@ struct VulkanRenderer::State {
     keep(target);
     batch->target = target;
     batch->clear = clear;
-    batch->bound = VK_NULL_HANDLE;
+    batch->bound = nullptr;
     const bool overwrite = discard || clear.has_value();
     if (target->external()) {
       const bool first = !target->acquired();
-      if (first || target->layout() != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
-        target->transition(batch->commands.get(), VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, first && overwrite);
+      if (first || target->layout() != vk::ImageLayout::eColorAttachmentOptimal)
+        target->transition(batch->commands.get(), vk::ImageLayout::eColorAttachmentOptimal, first && overwrite);
       if (first) {
         batch->externals.push_back(target);
         if (target->has_dmabuf()) {
           (void)batch->commands.wait_sync_file(target->export_sync_file(true),
-                                               VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT);
+                                               vk::PipelineStageFlagBits2::eColorAttachmentOutput);
           batch->writes.push_back(target);
         }
       }
       return;
     }
-    if (target->layout() != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL || overwrite)
-      target->transition(batch->commands.get(), VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                         overwrite || target->layout() == VK_IMAGE_LAYOUT_UNDEFINED);
+    if (target->layout() != vk::ImageLayout::eColorAttachmentOptimal || overwrite)
+      target->transition(batch->commands.get(), vk::ImageLayout::eColorAttachmentOptimal,
+                         overwrite || target->layout() == vk::ImageLayout::eUndefined);
   }
 
   void ensure_rendering() {
     if (batch->rendering) return;
     const auto& target = batch->target;
-    VkRenderingAttachmentInfo attachment{
-        .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+    vk::RenderingAttachmentInfo attachment{
         .imageView = target->view(),
-        .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-        .loadOp = batch->clear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD,
-        .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+        .imageLayout = vk::ImageLayout::eColorAttachmentOptimal,
+        .loadOp = batch->clear ? vk::AttachmentLoadOp::eClear : vk::AttachmentLoadOp::eLoad,
+        .storeOp = vk::AttachmentStoreOp::eStore,
     };
-    if (batch->clear) std::memcpy(attachment.clearValue.color.float32, batch->clear->data(), sizeof(float) * 4);
-    const VkRenderingInfo info{
-        .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
+    if (batch->clear) attachment.clearValue.color = vk::ClearColorValue{*batch->clear};
+    const vk::RenderingInfo info{
         .renderArea = {{0, 0}, {target->width(), target->height()}},
         .layerCount = 1,
         .colorAttachmentCount = 1,
         .pColorAttachments = &attachment,
     };
-    vkCmdBeginRendering(batch->commands.get(), &info);
+    batch->commands.get().beginRendering(&info);
     batch->rendering = true;
     batch->clear.reset();
-    batch->bound = VK_NULL_HANDLE;
+    batch->bound = nullptr;
     batch->bound_config = nullptr;
   }
 
-  bool bind_frame_set(VkBuffer buffer, VkDeviceSize offset,
-                      VkPipelineBindPoint bind_point = VK_PIPELINE_BIND_POINT_GRAPHICS) {
-    if (batch->frame_set == VK_NULL_HANDLE || batch->frame_set_buffer != buffer ||
+  bool bind_frame_set(vk::Buffer buffer, vk::DeviceSize offset,
+                      vk::PipelineBindPoint bind_point = vk::PipelineBindPoint::eGraphics) {
+    if (batch->frame_set == nullptr || batch->frame_set_buffer != buffer ||
         batch->frame_set_textures != batch->textures.size()) {
       const auto count = static_cast<std::uint32_t>(batch->textures.size());
-      const VkDescriptorSet set = batch->arena->allocate(frame_layout, count);
-      if (set == VK_NULL_HANDLE) return false;
-      std::vector<VkDescriptorImageInfo> images;
+      const vk::DescriptorSet set = batch->arena->allocate(frame_layout, count);
+      if (set == nullptr) return false;
+      std::vector<vk::DescriptorImageInfo> images;
       images.reserve(count);
       for (const auto& texture : batch->textures)
-        images.push_back({sampler, texture->view(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL});
-      const VkDescriptorBufferInfo uniform{buffer, 0, kDrawSize};
-      const std::array<VkWriteDescriptorSet, 2> writes{{
-          {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set, .dstBinding = 0, .descriptorCount = 1,
-           .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, .pBufferInfo = &uniform},
-          {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set, .dstBinding = 1, .descriptorCount = count,
-           .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = images.data()},
+        images.push_back({sampler, texture->view(), vk::ImageLayout::eShaderReadOnlyOptimal});
+      const vk::DescriptorBufferInfo uniform{buffer, 0, kDrawSize};
+      const std::array<vk::WriteDescriptorSet, 2> writes{{
+          {.dstSet = set, .dstBinding = 0, .descriptorCount = 1,
+           .descriptorType = vk::DescriptorType::eUniformBufferDynamic, .pBufferInfo = &uniform},
+          {.dstSet = set, .dstBinding = 1, .descriptorCount = count,
+           .descriptorType = vk::DescriptorType::eCombinedImageSampler, .pImageInfo = images.data()},
       }};
-      vkUpdateDescriptorSets(device->handle(), static_cast<std::uint32_t>(writes.size()), writes.data(), 0, nullptr);
+      device->handle().updateDescriptorSets(static_cast<std::uint32_t>(writes.size()), writes.data(), 0, nullptr);
       batch->frame_set = set;
       batch->frame_set_buffer = buffer;
       batch->frame_set_textures = count;
     }
     const auto dynamic_offset = static_cast<std::uint32_t>(offset);
-    vkCmdBindDescriptorSets(batch->commands.get(), bind_point,
-                            bind_point == VK_PIPELINE_BIND_POINT_COMPUTE ? compute_layout : layout, 0, 1,
-                            &batch->frame_set, 1, &dynamic_offset);
+    batch->commands.get().bindDescriptorSets(bind_point,
+                                             bind_point == vk::PipelineBindPoint::eCompute ? compute_layout : layout, 0, 1,
+                                             &batch->frame_set, 1, &dynamic_offset);
     return true;
   }
 
   // Writes `output` (left in GENERAL) with one invocation per pixel, outside dynamic rendering.
   bool dispatch(const ProgramRef& program_ref, DrawData data, const TextureRef& output) {
     auto& program = *program_ref;
-    if (program.compute_pipeline == VK_NULL_HANDLE) {
-      const VkComputePipelineCreateInfo info{
-          .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
-          .stage = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_COMPUTE_BIT,
-                    .module = program.fragment, .pName = "main"},
+    if (program.compute_pipeline == nullptr) {
+      const vk::ComputePipelineCreateInfo info{
+          .stage = {.stage = vk::ShaderStageFlagBits::eCompute, .module = program.fragment, .pName = "main"},
           .layout = compute_layout,
       };
-      if (vkCreateComputePipelines(device->handle(), cache, 1, &info, nullptr, &program.compute_pipeline) != VK_SUCCESS)
+      if (device->handle().createComputePipelines(cache, 1, &info, nullptr, &program.compute_pipeline) != vk::Result::eSuccess)
         return false;
     }
     if (std::find(batch->kept_programs.begin(), batch->kept_programs.end(), &program) == batch->kept_programs.end()) {
@@ -996,30 +965,29 @@ struct VulkanRenderer::State {
     }
     end_rendering();
     keep(output);
-    const VkCommandBuffer commands = batch->commands.get();
-    output->transition(commands, VK_IMAGE_LAYOUT_GENERAL, true);
+    const vk::CommandBuffer commands = batch->commands.get();
+    output->transition(commands, vk::ImageLayout::eGeneral, true);
     data.output_size = {static_cast<float>(output->width()), static_cast<float>(output->height())};
     const auto slice = batch->arena->write(&data, sizeof(data), kDrawSize);
     if (!slice) return false;
-    const VkDescriptorSet storage = batch->arena->allocate(storage_layout, 0);
-    if (storage == VK_NULL_HANDLE) return false;
-    const VkDescriptorImageInfo image{VK_NULL_HANDLE, output->view(), VK_IMAGE_LAYOUT_GENERAL};
-    const VkWriteDescriptorSet write{
-        .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+    const vk::DescriptorSet storage = batch->arena->allocate(storage_layout, 0);
+    if (storage == nullptr) return false;
+    const vk::DescriptorImageInfo image{nullptr, output->view(), vk::ImageLayout::eGeneral};
+    const vk::WriteDescriptorSet write{
         .dstSet = storage,
         .dstBinding = 0,
         .descriptorCount = 1,
-        .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+        .descriptorType = vk::DescriptorType::eStorageImage,
         .pImageInfo = &image,
     };
-    vkUpdateDescriptorSets(device->handle(), 1, &write, 0, nullptr);
-    vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, program.compute_pipeline);
-    if (!bind_frame_set(slice->first, slice->second, VK_PIPELINE_BIND_POINT_COMPUTE)) return false;
-    if (program.config_set != VK_NULL_HANDLE)
-      vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_COMPUTE, compute_layout, 1, 1, &program.config_set, 0,
-                              nullptr);
-    vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_COMPUTE, compute_layout, 2, 1, &storage, 0, nullptr);
-    vkCmdDispatch(commands, (output->width() + 7U) / 8U, (output->height() + 7U) / 8U, 1);
+    device->handle().updateDescriptorSets(1, &write, 0, nullptr);
+    commands.bindPipeline(vk::PipelineBindPoint::eCompute, program.compute_pipeline);
+    if (!bind_frame_set(slice->first, slice->second, vk::PipelineBindPoint::eCompute)) return false;
+    if (program.config_set != nullptr)
+      commands.bindDescriptorSets(vk::PipelineBindPoint::eCompute, compute_layout, 1, 1, &program.config_set, 0,
+                                  nullptr);
+    commands.bindDescriptorSets(vk::PipelineBindPoint::eCompute, compute_layout, 2, 1, &storage, 0, nullptr);
+    commands.dispatch((output->width() + 7U) / 8U, (output->height() + 7U) / 8U, 1);
     return true;
   }
 
@@ -1027,8 +995,8 @@ struct VulkanRenderer::State {
     auto& program = *program_ref;
     const auto& target = batch->target;
     if (target == nullptr) return false;
-    const VkPipeline selected = pipeline(program, target->format(), blend, specialization);
-    if (selected == VK_NULL_HANDLE) return false;
+    const vk::Pipeline selected = pipeline(program, target->format(), blend, specialization);
+    if (selected == nullptr) return false;
     if (std::find(batch->kept_programs.begin(), batch->kept_programs.end(), &program) == batch->kept_programs.end()) {
       batch->kept_programs.push_back(&program);
       batch->commands.keep(program_ref);
@@ -1037,31 +1005,31 @@ struct VulkanRenderer::State {
     const auto slice = batch->arena->write(&data, sizeof(data), kDrawSize);
     if (!slice) return false;
     ensure_rendering();
-    const VkCommandBuffer commands = batch->commands.get();
+    const vk::CommandBuffer commands = batch->commands.get();
     if (batch->bound != selected) {
-      vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, selected);
+      commands.bindPipeline(vk::PipelineBindPoint::eGraphics, selected);
       batch->bound = selected;
     }
     if (!bind_frame_set(slice->first, slice->second)) return false;
-    if (program.config_set != VK_NULL_HANDLE && batch->bound_config != &program) {
-      vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 1, 1, &program.config_set, 0, nullptr);
+    if (program.config_set != nullptr && batch->bound_config != &program) {
+      commands.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, layout, 1, 1, &program.config_set, 0, nullptr);
       batch->bound_config = &program;
     }
-    const VkViewport viewport{0.0F, 0.0F, static_cast<float>(target->width()), static_cast<float>(target->height()),
-                              0.0F, 1.0F};
-    vkCmdSetViewport(commands, 0, 1, &viewport);
-    const VkRect2D clip = scissor.value_or(VkRect2D{{0, 0}, {target->width(), target->height()}});
-    vkCmdSetScissor(commands, 0, 1, &clip);
-    vkCmdDraw(commands, 6, 1, 0, 0);
+    const vk::Viewport viewport{0.0F, 0.0F, static_cast<float>(target->width()), static_cast<float>(target->height()),
+                                0.0F, 1.0F};
+    commands.setViewport(0, 1, &viewport);
+    const vk::Rect2D clip = scissor.value_or(vk::Rect2D{{0, 0}, {target->width(), target->height()}});
+    commands.setScissor(0, 1, &clip);
+    commands.draw(6, 1, 0, 0);
     return true;
   }
 
   bool copy_target(TextureRef& destination) {
     const auto& target = batch->target;
-    if (target == nullptr || (target->usage() & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) == 0 || target->external())
+    if (target == nullptr || !(target->usage() & vk::ImageUsageFlagBits::eTransferSrc) || target->external())
       return false;
     // A 10-bit target keeps its precision in the copy.
-    const VkFormat format = target->format() == kDeepTargetFormat || target->format() == kPassFormat ?
+    const vk::Format format = target->format() == kDeepTargetFormat || target->format() == kPassFormat ?
                             target->format() : kTextureFormat;
     const bool same_format = target->format() == format;
     if (!same_format && !supports_blit(target->format())) return false;
@@ -1072,25 +1040,25 @@ struct VulkanRenderer::State {
     }
     end_rendering();
     keep(destination);
-    const VkCommandBuffer commands = batch->commands.get();
-    target->transition(commands, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-    destination->transition(commands, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, true);
-    const VkImageSubresourceLayers layers{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    const vk::CommandBuffer commands = batch->commands.get();
+    target->transition(commands, vk::ImageLayout::eTransferSrcOptimal);
+    destination->transition(commands, vk::ImageLayout::eTransferDstOptimal, true);
+    const vk::ImageSubresourceLayers layers{vk::ImageAspectFlagBits::eColor, 0, 0, 1};
     if (same_format) {
-      const VkImageCopy region{layers, {0, 0, 0}, layers, {0, 0, 0}, {target->width(), target->height(), 1}};
-      vkCmdCopyImage(commands, target->handle(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, destination->handle(),
-                     VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+      const vk::ImageCopy region{layers, {0, 0, 0}, layers, {0, 0, 0}, {target->width(), target->height(), 1}};
+      commands.copyImage(target->handle(), vk::ImageLayout::eTransferSrcOptimal, destination->handle(),
+                         vk::ImageLayout::eTransferDstOptimal, 1, &region);
     } else {
       const auto width = static_cast<std::int32_t>(target->width());
       const auto height = static_cast<std::int32_t>(target->height());
-      VkImageBlit region{.srcSubresource = layers, .dstSubresource = layers};
-      region.srcOffsets[1] = region.dstOffsets[1] = {width, height, 1};
-      vkCmdBlitImage(commands, target->handle(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, destination->handle(),
-                     VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region, VK_FILTER_NEAREST);
+      vk::ImageBlit region{.srcSubresource = layers, .dstSubresource = layers};
+      region.srcOffsets[1] = region.dstOffsets[1] = vk::Offset3D{width, height, 1};
+      commands.blitImage(target->handle(), vk::ImageLayout::eTransferSrcOptimal, destination->handle(),
+                         vk::ImageLayout::eTransferDstOptimal, 1, &region, vk::Filter::eNearest);
     }
-    destination->transition(commands, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    target->transition(commands, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-    batch->bound = VK_NULL_HANDLE;
+    destination->transition(commands, vk::ImageLayout::eShaderReadOnlyOptimal);
+    target->transition(commands, vk::ImageLayout::eColorAttachmentOptimal);
+    batch->bound = nullptr;
     return true;
   }
 };
@@ -1119,20 +1087,19 @@ bool VulkanRenderer::initialize(std::shared_ptr<vlk::Device> device) {
   }
   auto state = std::make_unique<State>();
   state->device = std::move(device);
-  const VkDevice handle = state->device->handle();
-  const VkSamplerCreateInfo sampler{
-      .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
-      .magFilter = VK_FILTER_LINEAR,
-      .minFilter = VK_FILTER_LINEAR,
-      .mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST,
-      .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
-      .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
-      .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+  const vk::Device handle = state->device->handle();
+  const vk::SamplerCreateInfo sampler{
+      .magFilter = vk::Filter::eLinear,
+      .minFilter = vk::Filter::eLinear,
+      .mipmapMode = vk::SamplerMipmapMode::eNearest,
+      .addressModeU = vk::SamplerAddressMode::eClampToEdge,
+      .addressModeV = vk::SamplerAddressMode::eClampToEdge,
+      .addressModeW = vk::SamplerAddressMode::eClampToEdge,
       .maxLod = 0.0F,
   };
-  const VkPipelineCacheCreateInfo cache{.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
-  if (vkCreateSampler(handle, &sampler, nullptr, &state->sampler) != VK_SUCCESS ||
-      vkCreatePipelineCache(handle, &cache, nullptr, &state->cache) != VK_SUCCESS) {
+  const vk::PipelineCacheCreateInfo cache{};
+  if (handle.createSampler(&sampler, nullptr, &state->sampler) != vk::Result::eSuccess ||
+      handle.createPipelineCache(&cache, nullptr, &state->cache) != vk::Result::eSuccess) {
     last_error_ = "could not create Vulkan sampler state";
     return false;
   }
@@ -1153,7 +1120,7 @@ bool VulkanRenderer::initialize(std::shared_ptr<vlk::Device> device) {
       !builtin("glass.frag", shader::glass_fragment, &state->glass) ||
       !builtin("kawase.frag", shader::kawase_fragment, &state->kawase))
     return false;
-  state->dummy = vlk::Image::create(state->device, 1, 1, kTextureFormat, 0, &error);
+  state->dummy = vlk::Image::create(state->device, 1, 1, kTextureFormat, {}, &error);
   constexpr std::uint32_t black = 0xff000000U;
   if (state->dummy == nullptr || !state->dummy->upload(&black, 1, 0, 0, 1, 1, &error)) {
     last_error_ = "could not create the placeholder texture: " + error;
@@ -1283,23 +1250,13 @@ const std::shared_ptr<vlk::Device>& VulkanRenderer::device() const {
   return state_ == nullptr ? none : state_->device;
 }
 
-bool VulkanRenderer::bind_texture(TextureHandle handle, TextureRef texture) {
-  if (!ready() || handle == 0 || texture == nullptr) return false;
-  state_->textures[handle] = std::move(texture);
-  return true;
-}
-
-void VulkanRenderer::unbind_texture(TextureHandle handle) {
-  if (ready()) state_->textures.erase(handle);
-}
-
 TextureRef VulkanRenderer::upload(TextureRef texture, const std::uint32_t* pixels, std::uint32_t width,
                                   std::uint32_t height, std::uint32_t row_pixels, std::optional<Rect> damage) {
   if (!ready() || pixels == nullptr || width == 0 || height == 0) return nullptr;
   const bool reuse = texture != nullptr && !texture->external() && texture->width() == width &&
                      texture->height() == height && texture->format() == kTextureFormat;
   if (!reuse) {
-    texture = vlk::Image::create(state_->device, width, height, kTextureFormat, 0, &last_error_);
+    texture = vlk::Image::create(state_->device, width, height, kTextureFormat, {}, &last_error_);
     if (texture == nullptr) return nullptr;
     damage.reset();
   }
@@ -1324,7 +1281,7 @@ TextureRef VulkanRenderer::import_dmabuf(const DmabufAttributes& attributes) {
     last_error_ = "Vulkan renderer is not initialized";
     return nullptr;
   }
-  return vlk::Image::import_dmabuf(state_->device, attributes, VK_IMAGE_USAGE_SAMPLED_BIT, &last_error_);
+  return vlk::Image::import_dmabuf(state_->device, attributes, vk::ImageUsageFlagBits::eSampled, &last_error_);
 }
 
 TextureRef VulkanRenderer::import_dmabuf_target(const DmabufAttributes& attributes) {
@@ -1332,7 +1289,7 @@ TextureRef VulkanRenderer::import_dmabuf_target(const DmabufAttributes& attribut
     last_error_ = "Vulkan renderer is not initialized";
     return nullptr;
   }
-  return vlk::Image::import_dmabuf(state_->device, attributes, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, &last_error_);
+  return vlk::Image::import_dmabuf(state_->device, attributes, vk::ImageUsageFlagBits::eColorAttachment, &last_error_);
 }
 
 std::vector<std::uint64_t> VulkanRenderer::render_dmabuf_modifiers(std::uint32_t format) const {
@@ -1627,7 +1584,7 @@ bool VulkanRenderer::render(const FramePlan& frame, const TextureRef& target,
     backdrop.background_blur_passes = frame.overview_backdrop_blur_passes;
     if (!regions.empty() && backdrop.background_blur_radius > 0 && prepare_blur(backdrop)) {
       for (const auto& region : regions) {
-        state.scissor = VkRect2D{{region.origin.x, region.origin.y}, {region.size.width, region.size.height}};
+        state.scissor = vk::Rect2D{{region.origin.x, region.origin.y}, {region.size.width, region.size.height}};
         draw_surface(RenderDraw(backdrop), true);
       }
     }
@@ -1676,7 +1633,7 @@ bool VulkanRenderer::render(const FramePlan& frame, const TextureRef& target,
       auto& item = targets[index];
       if (item == nullptr || item->width() != width || item->height() != height)
         item = vlk::Image::create(state.device, width, height, kPassFormat,
-                                  VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_STORAGE_BIT, nullptr);
+                                  vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eStorage, nullptr);
       if (item == nullptr) {
         complete = false;
         return;
@@ -1844,24 +1801,6 @@ bool VulkanRenderer::read_pixels(const TextureRef& texture, std::vector<std::uin
     return false;
   }
   return true;
-}
-
-FramePlan VulkanRenderer::build_frame(const Scene& scene, const DamageRegion& damage) const {
-  FramePlan frame{damage.rectangles(), {}};
-  if (damage.empty()) return frame;
-  for (const SceneNode& node : scene.ordered_nodes()) {
-    if (node.visible && node.opacity > 0.0F && damage.intersects(node.bounds)) {
-      TextureRef texture;
-      if (node.texture.has_value() && ready()) {
-        const auto registered = state_->textures.find(*node.texture);
-        if (registered != state_->textures.end()) texture = registered->second;
-      }
-      const float maximum_radius = 0.5F * static_cast<float>(std::min(node.bounds.size.width, node.bounds.size.height));
-      frame.draws.push_back({node.id, node.bounds, node.opacity, node.color, texture,
-                             std::min(node.corner_radius, maximum_radius)});
-    }
-  }
-  return frame;
 }
 
 }  // namespace zwwm::renderer

@@ -16,7 +16,7 @@ else()
 endif()
 
 find_package(PkgConfig REQUIRED)
-find_package(Vulkan 1.3 REQUIRED)
+find_package(Vulkan 1.4.309 REQUIRED)
 pkg_check_modules(LIBDRM REQUIRED IMPORTED_TARGET libdrm)
 
 add_library(zwwm-vlk
@@ -36,8 +36,7 @@ target_link_libraries(zwwm-vlk
   PUBLIC ${ZWWM_VLK_ZWAYLAND} Vulkan::Vulkan
   PRIVATE PkgConfig::LIBDRM)
 target_compile_features(zwwm-vlk PUBLIC cxx_std_26)
-# Vulkan create-info structs are filled with partial designated initializers.
-target_compile_options(zwwm-vlk PRIVATE -Wall -Wextra -Wpedantic -Werror -Wno-missing-designated-field-initializers)
+target_compile_options(zwwm-vlk PRIVATE -Wall -Wextra -Wpedantic -Werror)
 
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   include(GNUInstallDirs)

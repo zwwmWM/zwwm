@@ -1,6 +1,6 @@
 #pragma once
 
-#include "zwwm/renderer/scene.hpp"
+#include "zwwm/renderer/geometry.hpp"
 
 #include <cstdint>
 #include <vector>

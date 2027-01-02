@@ -3,8 +3,6 @@
 #include "zwwm-vlk/device.hpp"
 #include "zwwm-vlk/dmabuf.hpp"
 
-#include <vulkan/vulkan.h>
-
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -16,35 +14,35 @@ namespace zwwm::vlk {
 class Image : public std::enable_shared_from_this<Image> {
  public:
   [[nodiscard]] static std::shared_ptr<Image> create(std::shared_ptr<Device> device, std::uint32_t width,
-                                                     std::uint32_t height, VkFormat format,
-                                                     VkImageUsageFlags usage, std::string* error = nullptr);
+                                                     std::uint32_t height, vk::Format format,
+                                                     vk::ImageUsageFlags usage, std::string* error = nullptr);
   [[nodiscard]] static std::shared_ptr<Image> create_array(std::shared_ptr<Device> device, std::uint32_t width,
                                                            std::uint32_t height, std::uint32_t layers,
-                                                           VkFormat format, VkImageUsageFlags usage,
+                                                           vk::Format format, vk::ImageUsageFlags usage,
                                                            std::string* error = nullptr);
   // Duplicates the borrowed plane FDs; the caller keeps its own.
   [[nodiscard]] static std::shared_ptr<Image> import_dmabuf(std::shared_ptr<Device> device,
                                                             const DmabufAttributes& attributes,
-                                                            VkImageUsageFlags usage,
+                                                            vk::ImageUsageFlags usage,
                                                             std::string* error = nullptr);
   ~Image();
   Image(const Image&) = delete;
   Image& operator=(const Image&) = delete;
 
   [[nodiscard]] const std::shared_ptr<Device>& device() const { return device_; }
-  [[nodiscard]] VkImage handle() const { return image_; }
-  [[nodiscard]] VkImageView view() const { return view_; }
-  [[nodiscard]] VkFormat format() const { return format_; }
+  [[nodiscard]] vk::Image handle() const { return image_; }
+  [[nodiscard]] vk::ImageView view() const { return view_; }
+  [[nodiscard]] vk::Format format() const { return format_; }
   [[nodiscard]] std::uint32_t width() const { return width_; }
   [[nodiscard]] std::uint32_t height() const { return height_; }
   [[nodiscard]] std::uint32_t layers() const { return layers_; }
-  [[nodiscard]] VkImageUsageFlags usage() const { return usage_; }
+  [[nodiscard]] vk::ImageUsageFlags usage() const { return usage_; }
   [[nodiscard]] bool external() const { return external_; }
-  [[nodiscard]] VkImageLayout layout() const { return layout_; }
+  [[nodiscard]] vk::ImageLayout layout() const { return layout_; }
 
   // External images are acquired from the foreign queue family first.
-  void transition(VkCommandBuffer commands, VkImageLayout layout, bool discard = false);
-  void release(VkCommandBuffer commands);
+  void transition(vk::CommandBuffer commands, vk::ImageLayout layout, bool discard = false);
+  void release(vk::CommandBuffer commands);
   [[nodiscard]] bool acquired() const { return !external_ || owned_; }
 
   struct Region {
@@ -67,20 +65,20 @@ class Image : public std::enable_shared_from_this<Image> {
   explicit Image(std::shared_ptr<Device> device) : device_(std::move(device)) {}
   [[nodiscard]] static std::shared_ptr<Image> allocate(std::shared_ptr<Device> device, std::uint32_t width,
                                                        std::uint32_t height, std::uint32_t layers, bool array,
-                                                       VkFormat format, VkImageUsageFlags usage, std::string* error);
+                                                       vk::Format format, vk::ImageUsageFlags usage, std::string* error);
   [[nodiscard]] bool create_view(bool opaque, std::string* error);
 
   std::shared_ptr<Device> device_;
-  VkImage image_ = VK_NULL_HANDLE;
-  VkImageView view_ = VK_NULL_HANDLE;
-  std::vector<VkDeviceMemory> memory_;
-  VkFormat format_ = VK_FORMAT_UNDEFINED;
-  VkImageUsageFlags usage_ = 0;
+  vk::Image image_ = nullptr;
+  vk::ImageView view_ = nullptr;
+  std::vector<vk::DeviceMemory> memory_;
+  vk::Format format_ = vk::Format::eUndefined;
+  vk::ImageUsageFlags usage_;
   std::uint32_t width_ = 0;
   std::uint32_t height_ = 0;
   std::uint32_t layers_ = 1;
   bool array_ = false;
-  VkImageLayout layout_ = VK_IMAGE_LAYOUT_UNDEFINED;
+  vk::ImageLayout layout_ = vk::ImageLayout::eUndefined;
   bool external_ = false;
   bool owned_ = false;
   bool transitioned_ = false;

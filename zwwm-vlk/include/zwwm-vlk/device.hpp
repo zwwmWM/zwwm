@@ -1,6 +1,6 @@
 #pragma once
 
-#include <vulkan/vulkan.h>
+#include "zwwm-vlk/vulkan.hpp"
 
 #include <sys/types.h>
 
@@ -17,7 +17,7 @@ namespace zwwm::vlk {
 class Device;
 
 struct DeviceOptions {
-  std::optional<dev_t> drm_device;
+  std::optional<dev_t> drm_device = std::nullopt;
   bool require_dmabuf = false;
 };
 
@@ -27,24 +27,24 @@ struct DmabufModifier {
   bool sampled = false;
   bool render = false;
   bool disjoint = false;
-  VkExtent2D sampled_extent{};
-  VkExtent2D render_extent{};
+  vk::Extent2D sampled_extent{};
+  vk::Extent2D render_extent{};
 };
 
 struct DmabufFormat {
   std::uint32_t drm_format = 0;
-  VkFormat format = VK_FORMAT_UNDEFINED;
+  vk::Format format = vk::Format::eUndefined;
   bool alpha = true;
-  std::vector<DmabufModifier> modifiers;
+  std::vector<DmabufModifier> modifiers = {};
 
   [[nodiscard]] const DmabufModifier* find(std::uint64_t modifier) const;
 };
 
 struct StagingBuffer {
-  VkBuffer buffer = VK_NULL_HANDLE;
-  VkDeviceMemory memory = VK_NULL_HANDLE;
+  vk::Buffer buffer = nullptr;
+  vk::DeviceMemory memory = nullptr;
   void* mapping = nullptr;
-  VkDeviceSize size = 0;
+  vk::DeviceSize size = 0;
 };
 
 // Resources passed to keep() live until the GPU retires the submission.
@@ -57,20 +57,20 @@ class Commands {
   Commands& operator=(Commands&& other) noexcept;
   ~Commands();
 
-  [[nodiscard]] VkCommandBuffer get() const { return buffer_; }
-  [[nodiscard]] explicit operator bool() const { return buffer_ != VK_NULL_HANDLE; }
+  [[nodiscard]] vk::CommandBuffer get() const { return buffer_; }
+  [[nodiscard]] explicit operator bool() const { return buffer_ != nullptr; }
   void keep(std::shared_ptr<const void> resource);
   // Waits on a sync_file before `stages`; consumes `fd` even on failure.
-  bool wait_sync_file(int fd, VkPipelineStageFlags2 stages);
+  bool wait_sync_file(int fd, vk::PipelineStageFlags2 stages);
 
  private:
   friend class Device;
   void abandon();
 
   Device* device_ = nullptr;
-  VkCommandBuffer buffer_ = VK_NULL_HANDLE;
+  vk::CommandBuffer buffer_ = nullptr;
   std::vector<std::shared_ptr<const void>> keep_;
-  std::vector<std::pair<VkSemaphore, VkPipelineStageFlags2>> waits_;
+  std::vector<std::pair<vk::Semaphore, vk::PipelineStageFlags2>> waits_;
 };
 
 class Device : public std::enable_shared_from_this<Device> {
@@ -80,14 +80,14 @@ class Device : public std::enable_shared_from_this<Device> {
   Device(const Device&) = delete;
   Device& operator=(const Device&) = delete;
 
-  [[nodiscard]] VkInstance instance() const { return instance_; }
-  [[nodiscard]] VkPhysicalDevice physical() const { return physical_; }
-  [[nodiscard]] VkDevice handle() const { return device_; }
-  [[nodiscard]] VkQueue queue() const { return queue_; }
+  [[nodiscard]] vk::Instance instance() const { return instance_; }
+  [[nodiscard]] vk::PhysicalDevice physical() const { return physical_; }
+  [[nodiscard]] vk::Device handle() const { return device_; }
+  [[nodiscard]] vk::Queue queue() const { return queue_; }
   [[nodiscard]] std::uint32_t queue_family() const { return queue_family_; }
   [[nodiscard]] std::uint32_t foreign_queue_family() const { return foreign_queue_family_; }
   [[nodiscard]] const std::string& name() const { return name_; }
-  [[nodiscard]] const VkPhysicalDeviceLimits& limits() const { return limits_; }
+  [[nodiscard]] const vk::PhysicalDeviceLimits& limits() const { return limits_; }
   [[nodiscard]] std::optional<dev_t> render_node() const { return render_node_; }
 
   [[nodiscard]] bool dmabuf_import() const { return dmabuf_import_; }
@@ -99,8 +99,8 @@ class Device : public std::enable_shared_from_this<Device> {
   [[nodiscard]] std::vector<std::uint64_t> render_modifiers(std::uint32_t drm_format) const;
 
   [[nodiscard]] std::optional<std::uint32_t> memory_type(std::uint32_t allowed,
-                                                         VkMemoryPropertyFlags required,
-                                                         VkMemoryPropertyFlags preferred = 0) const;
+                                                         vk::MemoryPropertyFlags required,
+                                                         vk::MemoryPropertyFlags preferred = {}) const;
 
   [[nodiscard]] Commands begin(std::string* error = nullptr);
   // `sync_file` receives a completion fence, or -1 after a blocking wait.
@@ -109,38 +109,38 @@ class Device : public std::enable_shared_from_this<Device> {
   void collect();
   void wait_idle();
 
-  [[nodiscard]] std::shared_ptr<StagingBuffer> staging(VkDeviceSize size, std::string* error = nullptr);
+  [[nodiscard]] std::shared_ptr<StagingBuffer> staging(vk::DeviceSize size, std::string* error = nullptr);
 
-  PFN_vkGetMemoryFdPropertiesKHR get_memory_fd_properties = nullptr;
-  PFN_vkGetSemaphoreFdKHR get_semaphore_fd = nullptr;
-  PFN_vkImportSemaphoreFdKHR import_semaphore_fd = nullptr;
+  // Passed to extension calls, which the Vulkan library does not export.
+  [[nodiscard]] const vk::detail::DispatchLoaderDynamic& extensions() const { return extensions_; }
 
  private:
   friend class Commands;
   struct Pending {
-    VkCommandBuffer buffer = VK_NULL_HANDLE;
-    VkFence fence = VK_NULL_HANDLE;
+    vk::CommandBuffer buffer = nullptr;
+    vk::Fence fence = nullptr;
     std::vector<std::shared_ptr<const void>> keep;
-    std::vector<VkSemaphore> semaphores;
+    std::vector<vk::Semaphore> semaphores;
   };
 
   Device() = default;
   [[nodiscard]] bool initialize(const DeviceOptions& options, std::string* error);
   void query_dmabuf_formats();
-  [[nodiscard]] VkFence acquire_fence();
+  [[nodiscard]] vk::Fence acquire_fence();
   void retire(Pending& pending);
   void destroy_staging(StagingBuffer* buffer);
 
-  VkInstance instance_ = VK_NULL_HANDLE;
-  VkDebugUtilsMessengerEXT messenger_ = VK_NULL_HANDLE;
-  VkPhysicalDevice physical_ = VK_NULL_HANDLE;
-  VkDevice device_ = VK_NULL_HANDLE;
-  VkQueue queue_ = VK_NULL_HANDLE;
-  VkCommandPool pool_ = VK_NULL_HANDLE;
+  vk::Instance instance_ = nullptr;
+  vk::DebugUtilsMessengerEXT messenger_ = nullptr;
+  vk::PhysicalDevice physical_ = nullptr;
+  vk::Device device_ = nullptr;
+  vk::Queue queue_ = nullptr;
+  vk::detail::DispatchLoaderDynamic extensions_;
+  vk::CommandPool pool_ = nullptr;
   std::uint32_t queue_family_ = 0;
-  std::uint32_t foreign_queue_family_ = VK_QUEUE_FAMILY_EXTERNAL;
-  VkPhysicalDeviceMemoryProperties memory_{};
-  VkPhysicalDeviceLimits limits_{};
+  std::uint32_t foreign_queue_family_ = vk::QueueFamilyExternal;
+  vk::PhysicalDeviceMemoryProperties memory_{};
+  vk::PhysicalDeviceLimits limits_{};
   std::string name_;
   std::optional<dev_t> render_node_;
   bool dmabuf_import_ = false;
@@ -148,7 +148,7 @@ class Device : public std::enable_shared_from_this<Device> {
   bool sync_file_export_ = false;
   std::vector<DmabufFormat> dmabuf_formats_;
   std::vector<Pending> pending_;
-  std::vector<VkFence> free_fences_;
+  std::vector<vk::Fence> free_fences_;
   std::mutex staging_mutex_;
   std::vector<StagingBuffer*> free_staging_;
 };

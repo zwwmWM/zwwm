@@ -22,6 +22,8 @@ namespace zwwm {
 
 class RuntimeConfig;
 
+namespace backend_scene { struct Scene; struct Surface; }
+
 // WAYLAND_DISPLAY backend selected before direct DRM.
 class NestedBackend {
  public:
@@ -86,6 +88,7 @@ class NestedBackend {
   void disarm_parent_display();
   void release_buffer();
   void release_wayland_objects();
+  void redraw();
   void repaint();
   void repaint_gpu();
   [[nodiscard]] bool request_parent_frame();
@@ -119,12 +122,7 @@ class NestedBackend {
   bool buffer_in_flight_ = false;
   bool repaint_pending_ = false;
   bool frame_pending_ = false;
-  bool tag_transition_preparing_ = false;
-  bool camera_frame_preparing_ = false;
-  bool overview_ = false;
   bool overview_dirty_ = false;
-  std::uint32_t overview_first_tag_ = 0, overview_active_tag_ = 1;
-  double overview_progress_ = 0, overview_scroll_ = 0;
   bool capture_ready_ = false;
   bool capture_pending_ = false;
   bool gpu_initialization_attempted_ = false;
@@ -134,10 +132,8 @@ class NestedBackend {
   struct PendingAxis { std::uint32_t time = 0, axis = 0, source = 0, relative_direction = 0; double value = 0; std::int32_t discrete = 0, value120 = 0; bool stop = false; };
   std::vector<PendingAxis> pending_axes_;
   std::uint32_t axis_source_ = 0;
-  struct Window;
-  std::vector<Window> windows_;
   // Windows on hidden tags, kept only for toplevel capture.
-  std::vector<Window> capture_windows_;
+  std::vector<backend_scene::Surface> capture_windows_;
   std::unordered_map<std::uint64_t, std::uint64_t> capture_requests_;
   void store_capture_window(const ShmBufferView& buffer);
   std::string last_error_;
@@ -149,7 +145,7 @@ class NestedBackend {
   zwayland::client::Proxy* frame_callback_ = nullptr;
   std::unique_ptr<class renderer_holder> renderer_;
   CompositorServer* dmabuf_target_ = nullptr;
-  AnimationSystem animations_;
+  std::unique_ptr<backend_scene::Scene> scene_;
   std::uint32_t physical_width_ = 960, physical_height_ = 540;
   std::uint32_t logical_width_ = 960, logical_height_ = 540;
   std::vector<std::uint32_t> software_logical_;

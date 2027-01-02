@@ -21,7 +21,7 @@ PAGES = [
     ("Start here", [
         ("index", "zwwm documentation", "Install, configure, script and extend zwwm.", ["website/docs/index.md"]),
         ("install", "Install", "Packages for Arch, Fedora and Void, and what other systems need.", ["website/docs/install.md"]),
-        ("nixos", "NixOS and Nix", "The flake's module, options, packages and overlay.", ["website/docs/nixos.md"]),
+        ("nixos", "NixOS and Nix", "The flake's NixOS and Home Manager modules, packages and overlay.", ["website/docs/nixos.md"]),
         ("build", "Build from source", "Requirements, Meson, CMake, options and installed files.", ["website/docs/build.md"]),
         ("running", "Run zwwm", "Sessions, backends, command line and environment variables.", ["website/docs/running.md"]),
         ("first-steps", "First steps", "Default keys and the first changes to make.", ["website/docs/first-steps.md"]),
@@ -44,6 +44,7 @@ PAGES = [
         ("shaders", "Shaders", "Window, border, shadow and background effects.", [(C, "User Shaders", ["Shader ABI"])]),
         ("shader-abi", "Shader interface", "What zwwm.glsl gives your shaders.", [(C, "Shader ABI", [])]),
         ("mobile", "Mobile", "One app per screen, edge swipes and long presses.", [(C, "Mobile", [])]),
+        ("xwayland", "Xwayland", "How X11 apps are scaled.", [(C, "Xwayland", [])]),
         ("environment", "Environment and autostart", "Variables, cursor theme and startup commands.",
          [(C, "Environment", []), (C, "Autostart", [])]),
     ]),

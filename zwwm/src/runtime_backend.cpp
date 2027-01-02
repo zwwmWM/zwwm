@@ -63,11 +63,7 @@ std::uint64_t monotonic_ms() {
       std::chrono::steady_clock::now().time_since_epoch()).count());
 }
 
-using backend_scene::animated_content;
-using backend_scene::animated_decoration_scale;
-using backend_scene::assigned_tile;
-using backend_scene::source_uv;
-using backend_scene::window_geometry;
+using backend_scene::transform_frame;
 
 // ZWWM_DRM_DEVICES: colon-separated allow-list of cards; symlinks such as by-path/* resolve.
 bool drm_device_allowed(const char* path) {
@@ -234,42 +230,6 @@ OutputId stable_output_id(std::string_view card, std::string_view connector) {
   return OutputId{hash == 0 ? 1 : hash};
 }
 
-void transform_frame(renderer::FramePlan& frame, const OutputConfig& output, renderer::Size physical,
-                     renderer::Point logical_origin = {}) {
-  const auto scale = output.scale_per_mille / 1000.0F;
-  for (auto& draw : frame.draws) {
-    backend_scene::transform_geometry(draw, output, physical, logical_origin);
-    draw.bounds.origin.x -= logical_origin.x;
-    draw.bounds.origin.y -= logical_origin.y;
-    if (draw.clip_bounds) {
-      draw.clip_bounds->origin.x -= logical_origin.x;
-      draw.clip_bounds->origin.y -= logical_origin.y;
-    }
-    if (draw.texture_bounds) {
-      draw.texture_bounds->origin.x -= logical_origin.x;
-      draw.texture_bounds->origin.y -= logical_origin.y;
-    }
-    const renderer::Rect output_clip{{0, 0}, output.logical_size(physical)};
-    draw.clip_bounds = draw.clip_bounds ? draw.clip_bounds : std::optional<renderer::Rect>{output_clip};
-    draw.bounds = output.physical_bounds(draw.bounds, physical);
-    if (!draw.toplevel_bounds.empty()) {
-      draw.toplevel_bounds.origin.x -= logical_origin.x;
-      draw.toplevel_bounds.origin.y -= logical_origin.y;
-      draw.toplevel_bounds = output.physical_bounds(draw.toplevel_bounds, physical);
-    }
-    if (draw.clip_bounds) draw.clip_bounds = output.physical_bounds(*draw.clip_bounds, physical);
-    if (draw.texture_bounds) draw.texture_bounds = output.physical_bounds(*draw.texture_bounds, physical);
-    draw.corner_radius *= scale;
-    draw.texture_corner_radius *= scale;
-    draw.border_width *= scale;
-    draw.clip_radius *= scale;
-    draw.background_blur_radius *= scale;
-    draw.glass_refraction *= scale;
-    draw.glass_dispersion *= scale;
-    draw.texture_transform = static_cast<std::uint32_t>(output.transform);
-  }
-}
-
 bool turn_off_connector(int fd, std::uint32_t connector, std::uint32_t crtc) {
   auto* request = drmModeAtomicAlloc();
   if (request == nullptr) return false;
@@ -298,64 +258,6 @@ bool turn_off_connector(int fd, std::uint32_t connector, std::uint32_t crtc) {
 }  // namespace
 
 struct RuntimeBackend::DrmOutput {
-  struct ShmTexture {
-    std::uint64_t id = 0;
-    std::uint64_t root_id = 0;
-    std::int32_t width = 0;
-    std::int32_t height = 0;
-    std::int32_t buffer_width = 0;
-    std::int32_t buffer_height = 0;
-    float source_left = 0.0F, source_top = 0.0F, source_right = 1.0F, source_bottom = 1.0F;
-    std::int32_t x = 0;
-    std::int32_t y = 0;
-    std::int32_t geometry_x = 0;
-    std::int32_t geometry_y = 0;
-    std::int32_t geometry_width = 0;
-    std::int32_t geometry_height = 0;
-    std::int32_t assigned_tile_x = 0, assigned_tile_y = 0, assigned_tile_width = 0, assigned_tile_height = 0;
-    std::int32_t assigned_content_x = 0, assigned_content_y = 0, assigned_content_width = 0, assigned_content_height = 0;
-    std::uint32_t format = 0;
-    std::uint32_t stack_index = 0;
-    std::uint64_t scene_order = 0;
-    std::uint32_t scene_rank = 2;
-    std::int32_t layer_priority = 0;
-    std::uint64_t root_order = 0, tree_order = 0;
-    float compositor_opacity = 1.0F;
-    std::uint32_t background_blur_radius = 0;
-    float background_blur_ignore_alpha = 0.0F;
-    bool glass = false;
-    bool layer_surface = false;
-    bool toplevel = false;
-    bool popup = false;
-    bool fullscreen = false;
-    bool focused = false;
-    bool opaque = false;
-    bool content_ready = false;
-    bool suppress_geometry_animation = false;
-    bool track_geometry_animation = false;
-    bool scale_close_reflow = true;
-    bool camera_motion = false;
-    bool restore_scene = false;
-    double camera_scale = 1.0;
-    std::int32_t camera_center_x = 0, camera_center_y = 0;
-    double camera_offset_x = 0.0, camera_offset_y = 0.0;
-    std::int64_t camera_world_x = 0, camera_world_y = 0;
-    bool canvas_camera = false;
-    renderer::TextureRef texture;
-    bool owns_texture = false;
-    std::uint32_t overview_tag = 0;
-    std::uint64_t shm_generation = 0;
-    bool removed = false;
-    bool tag_outgoing = false;
-    std::string window_shader;
-    std::string border_shader;
-    std::optional<renderer::ImageDescription> image_description;
-    TearingMode tearing = TearingMode::vsync;
-    std::vector<std::uint32_t> pixels;
-    std::optional<renderer::DmabufAttributes> dmabuf;
-    std::uint64_t buffer_id = 0;
-  };
-
   struct ScanoutBuffer {
     gbm_bo* bo = nullptr;
     std::uint32_t framebuffer = 0;
@@ -365,12 +267,7 @@ struct RuntimeBackend::DrmOutput {
   DrmDevice* device = nullptr;
   std::string connector_key;
   std::vector<ScanoutBuffer> scanout;
-  std::vector<ShmTexture> shm_textures;
-  bool tag_transition_preparing = false;
-  bool camera_frame_preparing = false;
-  bool overview = false;
-  std::uint32_t overview_first_tag = 0, overview_active_tag = 1;
-  double overview_progress = 0, overview_scroll = 0;
+  backend_scene::Scene scene;
   std::uint32_t connector_id = 0;
   OutputInfo output;
   std::uint32_t crtc_id = 0;
@@ -408,7 +305,6 @@ struct RuntimeBackend::DrmOutput {
   // CLOCK_MONOTONIC time of the last completed flip, from the DRM event.
   std::uint64_t last_vblank_us = 0;
   std::uint32_t scanout_bit_depth = 8;
-  AnimationSystem animations;
   renderer::TextureRef cursor_texture;
   renderer::TextureRef capture_texture;
   renderer::TextureRef capture_cursor_texture;
@@ -481,7 +377,13 @@ struct RuntimeBackend::DrmOutput {
     TearingReason reason = TearingReason::composited;
   } tearing_result;
 
-  explicit DrmOutput(AnimationConfig config) : animations(config) {}
+  explicit DrmOutput(AnimationConfig config) : scene(std::move(config)) {}
+
+  [[nodiscard]] renderer::ZwwmOutput view(const OutputConfig& config) const {
+    return {.origin = {output.logical_x, output.logical_y}, .scale = config.scale_per_mille / 1000.0,
+            .ten_bit = scanout_bit_depth == 10, .hdr = hdr.active, .sdr_white = hdr.sdr_white,
+            .maximum_luminance = hdr.maximum_luminance};
+  }
 
   void read_color_pipelines(int fd) {
     color_pipeline_property = 0;
@@ -711,7 +613,6 @@ struct RuntimeBackend::DrmDevice {
   struct DmabufTexture {
     std::uint64_t generation = 0;
     renderer::TextureRef texture;
-    bool failed = false;
   };
   RuntimeBackend* backend = nullptr;
   std::string path;
@@ -724,7 +625,8 @@ struct RuntimeBackend::DrmDevice {
   bool async_flips = false, color_pipelines = false;
   std::unique_ptr<renderer::VulkanRenderer> renderer;
   // Windows on hidden tags, kept only for toplevel capture.
-  std::vector<DrmOutput::ShmTexture> capture_surfaces;
+  std::vector<backend_scene::Surface> capture_surfaces;
+  // Client buffers by surface, shared by all outputs of this GPU.
   std::unordered_map<std::uint64_t, DmabufTexture> dmabuf_textures;
   // Imported capture destinations, by wl_buffer key.
   std::vector<std::pair<std::uint64_t, renderer::TextureRef>> capture_targets;
@@ -879,7 +781,7 @@ void RuntimeBackend::set_config(std::shared_ptr<const RuntimeConfig> config) {
     output->capture_ready = false;
     if (outputs_changed) output->hdr_failed = output->hdr_warned = false;
     update_hdr(*output);
-    output->animations.set_config(config_->animations, presentation_time_us(*output));
+    output->scene.animations.set_config(config_->animations, presentation_time_us(*output));
     const auto& configured = config_->output_for(output->output.connector);
     const auto logical = configured.logical_size({static_cast<std::uint32_t>(output->mode.hdisplay),
                                                    static_cast<std::uint32_t>(output->mode.vdisplay)});
@@ -1114,43 +1016,8 @@ void RuntimeBackend::store_capture_surface(const ShmBufferView& buffer) {
   }
   if (device == nullptr) return;
   auto& list = device->capture_surfaces;
-  auto entry = std::find_if(list.begin(), list.end(), [&](const auto& item) { return item.id == buffer.surface_id; });
-  if (entry == list.end()) entry = list.insert(list.end(), DrmOutput::ShmTexture{});
-  auto& item = *entry;
-  item.id = buffer.surface_id;
-  item.root_id = buffer.root_surface_id;
-  item.toplevel = buffer.toplevel;
-  item.popup = buffer.popup;
-  item.x = buffer.x;
-  item.y = buffer.y;
-  item.width = buffer.logical_width;
-  item.height = buffer.logical_height;
-  item.source_left = buffer.source_left; item.source_top = buffer.source_top;
-  item.source_right = buffer.source_right; item.source_bottom = buffer.source_bottom;
-  item.opaque = buffer.opaque;
-  item.content_ready = true;
-  item.removed = false;
-  if (buffer.dmabuf != nullptr) {
-    if (item.texture == nullptr || item.owns_texture || item.shm_generation != buffer.buffer_generation) {
-      item.texture = device->renderer->import_dmabuf(*buffer.dmabuf);
-      item.owns_texture = false;
-      item.pixels.clear();
-    }
-  } else {
-    item.pixels.resize(static_cast<std::size_t>(buffer.width) * buffer.height);
-    for (int y = 0; y < buffer.height; ++y) {
-      auto* row = item.pixels.data() + static_cast<std::size_t>(y) * buffer.width;
-      std::memcpy(row, buffer.pixels + static_cast<std::size_t>(y) * buffer.stride,
-                  static_cast<std::size_t>(buffer.width) * sizeof(std::uint32_t));
-      if (buffer.format == protocol::WL_SHM_FORMAT_XRGB8888)
-        for (int x = 0; x < buffer.width; ++x) row[x] |= 0xff000000U;
-    }
-    item.texture = device->renderer->upload(item.owns_texture ? item.texture : nullptr, item.pixels.data(),
-                                            static_cast<std::uint32_t>(buffer.width), static_cast<std::uint32_t>(buffer.height),
-                                            static_cast<std::uint32_t>(buffer.width));
-    item.owns_texture = item.texture != nullptr;
-  }
-  item.shm_generation = buffer.buffer_generation;
+  const auto entry = std::ranges::find(list, buffer.surface_id, &backend_scene::Surface::surface_id);
+  (entry == list.end() ? list.emplace_back() : *entry).store_hidden(buffer, device->renderer.get());
   if (list.size() > 64) list.erase(list.begin());
   // Flips pace both the hidden window's frame callbacks and the portal's captures.
   if (!device->outputs.empty()) repaint(*device->outputs.front());
@@ -1159,65 +1026,49 @@ void RuntimeBackend::store_capture_surface(const ShmBufferView& buffer) {
 bool RuntimeBackend::capture_toplevel(std::uint64_t id, OutputCapture& capture, bool overlay_cursor) {
   capture_requests_[id] = monotonic_ms();
   DrmOutput* selected = nullptr;
-  const DrmOutput::ShmTexture* root_surface = nullptr;
-  const std::vector<DrmOutput::ShmTexture>* surfaces = nullptr;
-  const auto find_root = [id](const std::vector<DrmOutput::ShmTexture>& list) {
-    return std::find_if(list.begin(), list.end(), [id](const auto& surface) {
-      return surface.id == id && surface.root_id == id && surface.toplevel && !surface.removed &&
-             surface.content_ready && surface.texture != nullptr && surface.width > 0 && surface.height > 0;
-    });
-  };
+  const backend_scene::Surface* root_surface = nullptr;
+  const std::vector<backend_scene::Surface>* surfaces = nullptr;
   for (const auto& device : devices_) for (const auto& output : device->outputs) {
-    const auto root = find_root(output->shm_textures);
-    if (root != output->shm_textures.end()) { selected = output.get(); root_surface = &*root; surfaces = &output->shm_textures; break; }
+    const auto* root = backend_scene::captured_root(output->scene.surfaces, id);
+    if (root != nullptr && root->texture != nullptr) { selected = output.get(); root_surface = root; surfaces = &output->scene.surfaces; break; }
   }
   // Fall back to a window on a hidden tag; the cursor is not over it.
   for (const auto& device : devices_) if (selected == nullptr && !device->outputs.empty()) {
-    const auto root = find_root(device->capture_surfaces);
-    if (root == device->capture_surfaces.end()) continue;
-    selected = device->outputs.front().get(); root_surface = &*root; surfaces = &device->capture_surfaces;
+    const auto* root = backend_scene::captured_root(device->capture_surfaces, id);
+    if (root == nullptr || root->texture == nullptr) continue;
+    selected = device->outputs.front().get(); root_surface = root; surfaces = &device->capture_surfaces;
     overlay_cursor = false;
   }
   if (selected == nullptr) for (auto& device : devices_) if (!device->outputs.empty()) { repaint(*device->outputs.front()); break; }
   if (selected == nullptr || root_surface == nullptr || selected->device->renderer == nullptr) return false;
 
+  const auto& root = *root_surface;
   capture.output = selected->output.id;
-  capture.width = static_cast<std::uint32_t>(root_surface->width);
-  capture.height = static_cast<std::uint32_t>(root_surface->height);
+  capture.width = static_cast<std::uint32_t>(root.logical_width);
+  capture.height = static_cast<std::uint32_t>(root.logical_height);
   capture.ten_bit = selected->capture_ten_bit;
   describe_capture(*selected->device, capture);
   if (capture.probe) return true;
-  renderer::FramePlan frame;
-  for (const auto& surface : *surfaces) {
-    if (surface.root_id != id || surface.removed || surface.popup || surface.texture == nullptr ||
-        surface.width <= 0 || surface.height <= 0) continue;
-    renderer::DrawCall draw{surface.id,
-        {{surface.x - root_surface->x, surface.y - root_surface->y},
-         {static_cast<std::uint32_t>(surface.width), static_cast<std::uint32_t>(surface.height)}},
-        1.0F, {1.0F, 1.0F, 1.0F, 1.0F}, surface.texture, 0.0F, 0.0F,
-        {surface.source_left, surface.source_top, surface.source_right, surface.source_bottom}};
-    draw.opaque = surface.opaque;
-    frame.draws.push_back(draw);
-  }
+  auto frame = backend_scene::captured_contents(*surfaces, root);
   if (overlay_cursor && cursor_visible_ && selected->cursor_texture != nullptr &&
-      root_surface->assigned_content_width > 0 && root_surface->assigned_content_height > 0) {
-    const double scale_x = static_cast<double>(root_surface->width) / root_surface->assigned_content_width;
-    const double scale_y = static_cast<double>(root_surface->height) / root_surface->assigned_content_height;
+      root.assigned_content_width > 0 && root.assigned_content_height > 0) {
+    const double scale_x = static_cast<double>(root.logical_width) / root.assigned_content_width;
+    const double scale_y = static_cast<double>(root.logical_height) / root.assigned_content_height;
     const auto cursor_x = static_cast<std::int32_t>(std::lround(
-        (cursor_x_ - root_surface->assigned_content_x) * scale_x - selected->cursor_hotspot_x));
+        (cursor_x_ - root.assigned_content_x) * scale_x - selected->cursor_hotspot_x));
     const auto cursor_y = static_cast<std::int32_t>(std::lround(
-        (cursor_y_ - root_surface->assigned_content_y) * scale_y - selected->cursor_hotspot_y));
+        (cursor_y_ - root.assigned_content_y) * scale_y - selected->cursor_hotspot_y));
     frame.draws.push_back({std::numeric_limits<std::uint64_t>::max(),
                            {{cursor_x, cursor_y},
                             {static_cast<std::uint32_t>(selected->cursor_width),
                              static_cast<std::uint32_t>(selected->cursor_height)}},
                            1.0F, {1.0F, 1.0F, 1.0F, 1.0F}, selected->cursor_texture});
   }
-  // Composed at the output's precision, so 10-bit clients keep their depth.
   if (frame.draws.empty()) { capture = {}; return false; }
   if (capture.target.dmabuf != nullptr) return render_capture_target(*selected->device, capture, nullptr, &frame);
   auto& renderer = *selected->device->renderer;
-  const auto target = frame.draws.empty() ? nullptr : renderer.create_target({capture.width, capture.height}, capture.ten_bit);
+  // Composed at the output's precision, so 10-bit clients keep their depth.
+  const auto target = renderer.create_target({capture.width, capture.height}, capture.ten_bit);
   if (target == nullptr || !renderer.render(frame, target, std::array<float, 4>{0.0F, 0.0F, 0.0F, 1.0F}) ||
       !renderer.read_pixels(target, &capture.pixels)) {
     capture = {};
@@ -1442,282 +1293,133 @@ void RuntimeBackend::present(const ShmBufferView& buffer) {
     store_capture_surface(buffer);
     return;
   }
-  if (buffer.pixels != nullptr || buffer.dmabuf != nullptr)
-    for (auto& device : devices_)
-      std::erase_if(device->capture_surfaces, [&](const auto& item) { return item.id == buffer.surface_id; });
-  for (auto& device : devices_) for (auto& output_ptr : device->outputs) {
-    auto* card = output_ptr.get();
-    if (buffer.output && buffer.output != card->output.id) continue;
-    if (device->renderer == nullptr || card->scanout.empty()) continue;
+  const bool content = buffer.pixels != nullptr || buffer.dmabuf != nullptr;
+  if (content) for (auto& device : devices_)
+    std::erase_if(device->capture_surfaces, [&](const auto& item) { return item.surface_id == buffer.surface_id; });
+  for (auto& device : devices_) for (auto& output : device->outputs) {
+    auto& card = *output;
+    auto& scene = card.scene;
+    if (buffer.output && buffer.output != card.output.id) continue;
+    if (device->renderer == nullptr || card.scanout.empty()) continue;
+    auto& renderer = *device->renderer;
     if (buffer.overview_changed) {
-      card->overview = buffer.overview;
-      card->overview_first_tag = buffer.overview_first_tag;
-      card->overview_active_tag = buffer.overview_active_tag;
-      card->overview_progress = buffer.overview_progress;
-      card->overview_scroll = buffer.overview_scroll;
+      scene.set_overview(buffer);
       continue;
     }
     if (buffer.camera_frame) {
-      card->camera_frame_preparing = !buffer.camera_frame_ready;
-      if (buffer.camera_frame_ready) repaint(*card);
+      scene.camera_frame_preparing = !buffer.camera_frame_ready;
+      if (buffer.camera_frame_ready) repaint(card);
       continue;
     }
     if (buffer.tag_transition) {
-      if (buffer.tag_transition_ready) {
-        card->tag_transition_preparing = false;
-        card->animations.start_tag_transition(buffer.tag_transition_direction, presentation_time_us(*card));
-        repaint(*card);
+      if (!buffer.tag_transition_ready) {
+        scene.begin_tag_transition();
         continue;
       }
-      for (auto& item : card->shm_textures) {
-        const auto root = std::find_if(card->shm_textures.begin(), card->shm_textures.end(), [&item](const auto& candidate) { return candidate.id == item.root_id; });
-        if (root != card->shm_textures.end() && root->toplevel) {
-          item.tag_outgoing = true;
-        }
-      }
-      card->tag_transition_preparing = true;
+      scene.finish_tag_transition(buffer.tag_transition_direction, presentation_time_us(card));
+      repaint(card);
       continue;
     }
     if (buffer.scene_reset) {
-      const auto root_id = buffer.root_surface_id;
-      card->animations.remove(root_id);
-      for (auto& item : card->shm_textures)
-        if (item.root_id == root_id || item.id == root_id) item.removed = true;
-      if (!card->camera_frame_preparing) repaint(*card);
+      scene.reset(buffer.root_surface_id);
+      if (!scene.camera_frame_preparing) repaint(card);
       continue;
     }
-    auto surface = std::find_if(card->shm_textures.begin(), card->shm_textures.end(), [&buffer](const auto& item) {
-      return item.id == buffer.surface_id;
-    });
-    if (buffer.pixels == nullptr && buffer.dmabuf == nullptr) {
-      if (surface != card->shm_textures.end() && surface->removed) continue;
+
+    auto* surface = scene.find(buffer.surface_id);
+    if (!content) {
+      if (surface != nullptr && surface->removed) continue;
+      // Copies client buffers, so the window can close after its client is gone.
+      const auto retire = [&] {
+        for (auto& item : scene.surfaces) if (item.root_surface_id == buffer.surface_id) {
+          if (item.texture != nullptr && !item.owns_texture) {
+            item.texture = renderer.snapshot(item.texture);
+            item.owns_texture = item.texture != nullptr;
+            device->dmabuf_textures.erase(item.surface_id);
+          }
+          item.removed = true;
+        }
+      };
       if (buffer.toplevel && buffer.assigned_content_width > 0 && buffer.assigned_content_height > 0) {
-        DrmOutput::ShmTexture updated = surface == card->shm_textures.end() ? DrmOutput::ShmTexture{} : std::move(*surface);
-        const bool retain_content = surface != card->shm_textures.end() && updated.texture != nullptr;
-        const bool closing = retain_content && buffer.unmapped;
-        updated.id = buffer.surface_id;
-        updated.root_id = buffer.root_surface_id;
-        updated.assigned_tile_x = buffer.assigned_tile_x; updated.assigned_tile_y = buffer.assigned_tile_y;
-        updated.assigned_tile_width = buffer.assigned_tile_width; updated.assigned_tile_height = buffer.assigned_tile_height;
-        updated.assigned_content_x = buffer.assigned_content_x; updated.assigned_content_y = buffer.assigned_content_y;
-        updated.assigned_content_width = buffer.assigned_content_width; updated.assigned_content_height = buffer.assigned_content_height;
+        const bool retain_content = surface != nullptr && surface->texture != nullptr;
+        auto& updated = surface != nullptr ? *surface : scene.surfaces.emplace_back();
+        updated.place(buffer, retain_content);
         if (!retain_content) {
-          updated.width = buffer.assigned_content_width;
-          updated.height = buffer.assigned_content_height;
-        }
-        updated.x = buffer.x;
-         updated.y = buffer.y;
-         if (!retain_content) {
-           updated.geometry_x = buffer.window_geometry_x;
-           updated.geometry_y = buffer.window_geometry_y;
-           updated.geometry_width = buffer.window_geometry_width;
-           updated.geometry_height = buffer.window_geometry_height;
-         }
-        updated.stack_index = buffer.stack_index;
-        updated.scene_order = buffer.scene_order;
-        updated.background_blur_radius = buffer.background_blur_radius;
-        updated.glass = buffer.glass;
-        updated.toplevel = true;
-        updated.overview_tag = buffer.overview_tag;
-        updated.popup = buffer.popup;
-        updated.focused = buffer.focused;
-        updated.fullscreen = buffer.fullscreen;
-        updated.compositor_opacity = buffer.compositor_opacity;
-        updated.window_shader = buffer.window_shader;
-        updated.border_shader = buffer.border_shader;
-        if (!retain_content) updated.content_ready = buffer.content_ready;
-        updated.removed = closing; updated.tag_outgoing = false;
-        updated.suppress_geometry_animation = buffer.suppress_geometry_animation;
-        updated.track_geometry_animation = buffer.track_geometry_animation;
-        updated.scale_close_reflow = buffer.scale_close_reflow;
-        updated.camera_motion = buffer.camera_motion;
-        updated.restore_scene = buffer.restore_scene;
-        updated.camera_scale = buffer.camera_scale;
-        updated.camera_center_x = buffer.camera_center_x;
-        updated.camera_center_y = buffer.camera_center_y;
-        updated.camera_offset_x = buffer.camera_offset_x;
-        updated.camera_offset_y = buffer.camera_offset_y;
-        updated.camera_world_x = buffer.camera_world_x;
-        updated.camera_world_y = buffer.camera_world_y;
-        updated.canvas_camera = buffer.canvas_camera;
-        if (!retain_content) {
-          updated.texture.reset();
           updated.owns_texture = false;
-          updated.pixels.clear();
+          updated.copy.clear();
         }
-        if (surface == card->shm_textures.end()) card->shm_textures.push_back(std::move(updated)); else *surface = std::move(updated);
-        if (closing) {
-          for (auto& item : card->shm_textures) if (item.root_id == buffer.surface_id) {
-            if (item.texture != nullptr && !item.owns_texture) {
-              item.texture = device->renderer->snapshot(item.texture);
-              item.owns_texture = item.texture != nullptr;
-              device->dmabuf_textures.erase(item.id);
-            }
-            item.content_ready = true;
-            item.removed = true;
-          }
+        if (retain_content && buffer.unmapped) {
+          updated.removed = true;
+          retire();
+          for (auto& item : scene.surfaces) if (item.root_surface_id == buffer.surface_id) item.content_ready = true;
         }
-      } else if (surface != card->shm_textures.end()) {
-        const auto retained_root = std::find_if(card->shm_textures.begin(), card->shm_textures.end(),
-                                                [&](const auto& item) { return item.id == surface->root_id; });
-        if (surface->tag_outgoing || (retained_root != card->shm_textures.end() && retained_root->removed)) {
-          // Keep this scene intact until the output-level slide completes.
-        } else if (surface->toplevel && config_->animations.enabled && config_->animations.close) {
-          for (auto& item : card->shm_textures) if (item.root_id == surface->id) {
-            if (item.texture != nullptr && !item.owns_texture) {
-              item.texture = device->renderer->snapshot(item.texture);
-              item.owns_texture = item.texture != nullptr;
-              device->dmabuf_textures.erase(item.id);
-            }
-            item.removed = true;
-          }
-        } else {
-          card->shm_textures.erase(surface);
+      } else if (surface != nullptr) {
+        const auto* retained_root = scene.find(surface->root_surface_id);
+        // A window that is sliding or fading out stays whole until it is gone.
+        if (!surface->tag_outgoing && (retained_root == nullptr || !retained_root->removed)) {
+          if (surface->toplevel && config_->animations.enabled && config_->animations.close) retire();
+          else scene.surfaces.erase(scene.surfaces.begin() + (surface - scene.surfaces.data()));
         }
       }
-      if (!card->tag_transition_preparing && !card->camera_frame_preparing) repaint(*card);
+      if (!scene.preparing()) repaint(card);
       continue;
     }
+
     if (buffer.width <= 0 || buffer.height <= 0 || buffer.width > std::numeric_limits<std::int32_t>::max() / 4 ||
         (buffer.pixels != nullptr &&
          ((buffer.format != protocol::WL_SHM_FORMAT_ARGB8888 && buffer.format != protocol::WL_SHM_FORMAT_XRGB8888) ||
           buffer.stride < buffer.width * 4))) {
       continue;
     }
-    DrmOutput::ShmTexture updated = surface == card->shm_textures.end() ? DrmOutput::ShmTexture{} : std::move(*surface);
-    if (buffer.pixels != nullptr) device->dmabuf_textures.erase(buffer.surface_id);
-    const bool resized = updated.buffer_width != buffer.width || updated.buffer_height != buffer.height;
-    const bool full_upload = buffer.pixels != nullptr && (resized || updated.pixels.empty() || updated.texture == nullptr ||
-        !updated.owns_texture || updated.shm_generation != buffer.buffer_generation);
-    updated.id = buffer.surface_id;
-    updated.root_id = buffer.root_surface_id;
-    updated.assigned_tile_x = buffer.assigned_tile_x; updated.assigned_tile_y = buffer.assigned_tile_y;
-    updated.assigned_tile_width = buffer.assigned_tile_width; updated.assigned_tile_height = buffer.assigned_tile_height;
-    updated.assigned_content_x = buffer.assigned_content_x; updated.assigned_content_y = buffer.assigned_content_y;
-    updated.assigned_content_width = buffer.assigned_content_width; updated.assigned_content_height = buffer.assigned_content_height;
-    updated.width = buffer.logical_width;
-    updated.height = buffer.logical_height;
-    updated.buffer_width = buffer.width;
-    updated.buffer_height = buffer.height;
-    updated.source_left = buffer.source_left; updated.source_top = buffer.source_top;
-    updated.source_right = buffer.source_right; updated.source_bottom = buffer.source_bottom;
-    updated.x = buffer.x;
-    updated.y = buffer.y;
-    updated.geometry_x = buffer.window_geometry_x;
-    updated.geometry_y = buffer.window_geometry_y;
-    updated.geometry_width = buffer.window_geometry_width;
-    updated.geometry_height = buffer.window_geometry_height;
-    updated.format = buffer.format;
-    updated.stack_index = buffer.stack_index;
-    updated.scene_order = buffer.scene_order;
-    updated.scene_rank = buffer.scene_rank; updated.layer_priority = buffer.layer_priority;
-    updated.root_order = buffer.root_order; updated.tree_order = buffer.tree_order;
-    updated.compositor_opacity = buffer.compositor_opacity;
-    updated.background_blur_radius = buffer.background_blur_radius;
-    updated.background_blur_ignore_alpha = buffer.background_blur_ignore_alpha;
-    updated.glass = buffer.glass;
-    updated.layer_surface = buffer.layer_surface;
-    updated.toplevel = buffer.toplevel;
-    updated.overview_tag = buffer.overview_tag;
-    updated.popup = buffer.popup;
-    updated.fullscreen = buffer.fullscreen;
-    updated.suppress_geometry_animation = buffer.suppress_geometry_animation;
-    updated.track_geometry_animation = buffer.track_geometry_animation;
-    updated.scale_close_reflow = buffer.scale_close_reflow;
-    updated.camera_motion = buffer.camera_motion;
-    updated.restore_scene = buffer.restore_scene;
-    updated.camera_scale = buffer.camera_scale;
-    updated.camera_center_x = buffer.camera_center_x;
-    updated.camera_center_y = buffer.camera_center_y;
-    updated.camera_offset_x = buffer.camera_offset_x;
-    updated.camera_offset_y = buffer.camera_offset_y;
-    updated.camera_world_x = buffer.camera_world_x;
-    updated.camera_world_y = buffer.camera_world_y;
-    updated.canvas_camera = buffer.canvas_camera;
-    updated.focused = buffer.focused;
-    updated.window_shader = buffer.window_shader;
-    updated.border_shader = buffer.border_shader;
-    updated.image_description = buffer.image_description;
-    updated.tearing = buffer.tearing;
-    updated.opaque = buffer.opaque;
-    updated.content_ready = buffer.content_ready;
-    updated.removed = false; updated.tag_outgoing = false;
-    if (buffer.pixels != nullptr && (resized || updated.pixels.empty())) updated.pixels.resize(static_cast<std::size_t>(buffer.width) * buffer.height);
-    const int left = std::clamp(full_upload ? 0 : buffer.damage_x, 0, buffer.width);
-    const int top = std::clamp(full_upload ? 0 : buffer.damage_y, 0, buffer.height);
-    const int right = std::clamp(full_upload ? buffer.width : buffer.damage_x + buffer.damage_width, left, buffer.width);
-    const int bottom = std::clamp(full_upload ? buffer.height : buffer.damage_y + buffer.damage_height, top, buffer.height);
-    for (int y = top; buffer.pixels != nullptr && y < bottom; ++y) {
-      std::memcpy(updated.pixels.data() + static_cast<std::size_t>(y) * buffer.width + left,
-                  buffer.pixels + static_cast<std::size_t>(y) * buffer.stride + left * sizeof(std::uint32_t),
-                  static_cast<std::size_t>(right - left) * sizeof(std::uint32_t));
-      if (buffer.format == protocol::WL_SHM_FORMAT_XRGB8888) {
-        auto* row = updated.pixels.data() + static_cast<std::size_t>(y) * buffer.width;
-        for (int x = left; x < right; ++x) row[x] |= 0xff000000U;
-      }
-    }
+    auto& updated = surface != nullptr ? *surface : scene.surfaces.emplace_back();
+    const bool full_upload = updated.width != buffer.width || updated.height != buffer.height || updated.copy.empty() ||
+        updated.texture == nullptr || !updated.owns_texture || updated.generation != buffer.buffer_generation;
+    updated.describe(buffer);
     if (buffer.pixels != nullptr) {
-      updated.shm_generation = buffer.buffer_generation;
-      if (full_upload || (right > left && bottom > top)) {
-        if (!updated.owns_texture) updated.texture.reset();
-        const std::optional<renderer::Rect> damage = full_upload ? std::nullopt : std::optional<renderer::Rect>{
-            {{left, top}, {static_cast<std::uint32_t>(right - left), static_cast<std::uint32_t>(bottom - top)}}};
-        auto uploaded = device->renderer->upload(updated.texture, updated.pixels.data(),
-                                                 static_cast<std::uint32_t>(updated.buffer_width),
-                                                 static_cast<std::uint32_t>(updated.buffer_height),
-                                                 static_cast<std::uint32_t>(updated.buffer_width), damage);
-        if (uploaded == nullptr)
+      device->dmabuf_textures.erase(buffer.surface_id);
+      updated.scanout.reset();
+      updated.buffer_id = 0;
+      updated.generation = buffer.buffer_generation;
+      const auto damage = updated.copy_pixels(buffer, full_upload);
+      if (full_upload || !damage.empty()) {
+        updated.texture = renderer.upload(updated.owns_texture ? updated.texture : nullptr, updated.copy.data(),
+                                          static_cast<std::uint32_t>(buffer.width), static_cast<std::uint32_t>(buffer.height),
+                                          static_cast<std::uint32_t>(buffer.width),
+                                          full_upload ? std::nullopt : std::optional<renderer::Rect>{damage});
+        if (updated.texture == nullptr)
           std::fprintf(stderr, "zwwm: DRM %s: shm upload failed for surface %llu: %s\n", device->path.c_str(),
-                       static_cast<unsigned long long>(buffer.surface_id), device->renderer->last_error().c_str());
-        updated.texture = std::move(uploaded);
+                       static_cast<unsigned long long>(buffer.surface_id), renderer.last_error().c_str());
         updated.owns_texture = updated.texture != nullptr;
       }
     } else {
       auto& imported = device->dmabuf_textures[buffer.surface_id];
       if (imported.generation != buffer.buffer_generation) {
-        imported = DrmDevice::DmabufTexture{};
+        imported = {};
         imported.generation = buffer.buffer_generation;
-        imported.texture = device->renderer->import_dmabuf(*buffer.dmabuf);
-        imported.failed = imported.texture == nullptr;
-        if (imported.failed) {
+        imported.texture = renderer.import_dmabuf(*buffer.dmabuf);
+        if (imported.texture == nullptr)
           std::fprintf(stderr, "zwwm: DRM %s: DMA-BUF import failed for surface %llu generation %llu: %s; skipping it on this device\n",
                        device->path.c_str(), static_cast<unsigned long long>(buffer.surface_id),
-                       static_cast<unsigned long long>(buffer.buffer_generation),
-                       device->renderer->last_error().c_str());
-        }
+                       static_cast<unsigned long long>(buffer.buffer_generation), renderer.last_error().c_str());
       }
       updated.texture = imported.texture;
       updated.owns_texture = false;
-      updated.pixels.clear();
-      updated.dmabuf = *buffer.dmabuf;
-      updated.buffer_id = buffer.buffer_id;
+      updated.copy.clear();
+      updated.scanout = *buffer.dmabuf;
     }
-    if (buffer.pixels != nullptr) {
-      updated.dmabuf.reset();
-      updated.buffer_id = 0;
-    }
-    if (surface == card->shm_textures.end()) card->shm_textures.push_back(std::move(updated)); else *surface = std::move(updated);
-    std::stable_sort(card->shm_textures.begin(), card->shm_textures.end(), [](const auto& left, const auto& right) {
-      return std::tie(left.scene_rank, left.layer_priority, left.root_order, left.tree_order) <
-             std::tie(right.scene_rank, right.layer_priority, right.root_order, right.tree_order);
-    });
-    if (!card->tag_transition_preparing && !card->camera_frame_preparing) repaint(*card);
+    scene.sort();
+    if (!scene.preparing()) repaint(card);
   }
-  if (buffer.pixels == nullptr && buffer.dmabuf == nullptr && !buffer.toplevel) {
-    for (auto& device : devices_) {
-      const auto imported = device->dmabuf_textures.find(buffer.surface_id);
-      if (imported == device->dmabuf_textures.end()) continue;
-      const auto retained_by_transition = [&](const auto& outputs) {
-        return std::any_of(outputs.begin(), outputs.end(), [&](const auto& output) {
-          return std::any_of(output->shm_textures.begin(), output->shm_textures.end(),
-                             [&](const auto& surface) {
-                               return surface.id == buffer.surface_id && (surface.tag_outgoing || surface.removed);
-                             });
+  if (content || buffer.toplevel) return;
+  for (auto& device : devices_) {
+    const auto retained = [&](const auto& outputs) {
+      return std::ranges::any_of(outputs, [&](const auto& output) {
+        return std::ranges::any_of(output->scene.surfaces, [&](const auto& surface) {
+          return surface.surface_id == buffer.surface_id && (surface.tag_outgoing || surface.removed);
         });
-      };
-      if (retained_by_transition(device->outputs) || retained_by_transition(device->retired_outputs)) continue;
-      device->dmabuf_textures.erase(imported);
-    }
+      });
+    };
+    if (!retained(device->outputs) && !retained(device->retired_outputs)) device->dmabuf_textures.erase(buffer.surface_id);
   }
 }
 
@@ -2097,7 +1799,7 @@ std::uint64_t RuntimeBackend::presentation_time_us(const DrmOutput& card) {
 
 void RuntimeBackend::repaint(DrmOutput& card) {
   if (!active_ || card.retired || card.powered_off) return;
-  if (card.camera_frame_preparing || card.tag_transition_preparing || card.device->rescan_pending) {
+  if (card.scene.preparing() || card.device->rescan_pending) {
     card.needs_repaint = true;
     return;
   }
@@ -2106,214 +1808,12 @@ void RuntimeBackend::repaint(DrmOutput& card) {
   if (card.flip_pending) { card.needs_repaint = true; return; }
   if (card.crtc_id == 0 || card.connector_id == 0 || card.scanout.empty() || device.renderer == nullptr) return;
   card.tearing_result = {};
-  renderer::FramePlan frame;
-  frame.draw_background = true;
-  frame.damage.push_back({{0, 0}, {static_cast<std::uint32_t>(card.mode.hdisplay), static_cast<std::uint32_t>(card.mode.vdisplay)}});
   const renderer::Size physical{static_cast<std::uint32_t>(card.mode.hdisplay), static_cast<std::uint32_t>(card.mode.vdisplay)};
   const std::uint64_t now = presentation_time_us(card);
-  frame.shader_time = static_cast<float>(now % 1000000000U) / 1000000.0F;
-  frame.overview_backdrop = card.overview;
-  frame.overview_backdrop_opacity = static_cast<float>(card.overview_progress);
-  frame.overview_backdrop_blur_radius = config_->overview_backdrop_blur_radius;
-  frame.overview_backdrop_blur_passes = config_->overview_backdrop_blur_passes;
-  if (card.overview) backend_scene::overview_scenes(frame,
-      {{card.output.logical_x, card.output.logical_y}, {card.output.logical_width, card.output.logical_height}},
-      card.overview_scroll, card.overview_active_tag, card.overview_progress, config_->background_shader, config_->overview_scene_radius,
-      config_->overview_stack_master, config_->overview_master_ratio / 100.0);
-  const auto tag = card.overview ? std::nullopt : card.animations.tag_transition(now);
-  if (!tag) {
-    for (auto& surface : card.shm_textures) {
-      if (!surface.tag_outgoing) continue;
-      card.animations.remove(surface.root_id);
-      surface.removed = true;
-    }
-  }
-  std::vector<AnimationTarget> animation_targets;
-  animation_targets.reserve(card.shm_textures.size());
-  for (const auto& surface : card.shm_textures) {
-    const auto bounds = assigned_tile(surface);
-    const renderer::Rect viewport{{card.output.logical_x, card.output.logical_y},
-                                  {card.output.logical_width, card.output.logical_height}};
-    if (tag && surface.toplevel && !backend_scene::intersects(bounds, viewport)) {
-      card.animations.remove(surface.id);
-      continue;
-    }
-    if (surface.toplevel && !surface.removed && surface.content_ready && surface.texture != nullptr)
-      animation_targets.push_back(
-          {surface.id, bounds, !surface.suppress_geometry_animation,
-            !surface.restore_scene && (!tag || surface.tag_outgoing), surface.track_geometry_animation,
-            surface.camera_motion || surface.restore_scene, surface.scale_close_reflow});
-  }
-  card.animations.update(animation_targets, now);
-  for (auto& surface : card.shm_textures) {
-    surface.track_geometry_animation = false;
-    surface.camera_motion = false;
-    surface.restore_scene = false;
-  }
-  for (auto it = card.shm_textures.begin(); it != card.shm_textures.end();) {
-    if (it->removed && !card.animations.retains(it->root_id)) {
-      card.device->dmabuf_textures.erase(it->id);
-      it = card.shm_textures.erase(it);
-    } else ++it;
-  }
-  std::vector<layout::Placement> placements;
-  std::unordered_map<std::uint64_t, renderer::FloatRect> precise_bounds;
-  for (const auto id : card.animations.retained_ids()) {
-    const auto sample = card.animations.sample(id, now);
-    if (sample) {
-      placements.push_back({id, sample->bounds});
-      precise_bounds.emplace(id, sample->precise);
-    }
-  }
-  const auto apply_blur_parameters = [&](renderer::DrawCall& draw, std::string_view shader = {}) {
-    draw.background_blur_passes = static_cast<std::uint32_t>(std::clamp(
-        config_->shader_integer(shader, "blur_passes", 3), 1, 8));
-    draw.background_blur_brightness = std::clamp(
-        config_->shader_integer(shader, "blur_brightness", 100), 0, 200) / 100.0F;
-    draw.background_blur_contrast = std::clamp(
-        config_->shader_integer(shader, "blur_contrast", 100), 0, 200) / 100.0F;
-    draw.background_blur_saturation = std::clamp(
-        config_->shader_integer(shader, "blur_saturation", 100), 0, 200) / 100.0F;
-    draw.background_blur_noise = std::clamp(
-        config_->shader_integer(shader, "blur_noise", 0), 0, 100) / 100.0F;
-  };
-  // Tiled shadows go under all tiled windows.
-  std::optional<std::size_t> tiled_shadows_at;
-  std::vector<renderer::DrawCall> tiled_shadows;
-  for (const auto& surface : card.shm_textures) {
-    const auto placement = std::find_if(placements.begin(), placements.end(), [&surface](const auto& item) { return item.id == surface.root_id; });
-    const auto root = std::find_if(card.shm_textures.begin(), card.shm_textures.end(), [&surface](const auto& item) { return item.id == surface.root_id; });
-    if (root == card.shm_textures.end() || !root->content_ready || surface.texture == nullptr || root->width <= 0 || root->height <= 0) continue;
-    if (!root->toplevel) {
-      frame.draws.push_back({surface.id,
-                             {{surface.x, surface.y},
-                              {static_cast<std::uint32_t>(surface.width), static_cast<std::uint32_t>(surface.height)}},
-                             surface.compositor_opacity,
-                             {1.0F, 1.0F, 1.0F, 1.0F},
-                             surface.texture,
-                             0.0F,
-                             0.0F,
-                             {surface.source_left, surface.source_top, surface.source_right, surface.source_bottom}});
-      frame.draws.back().opaque = surface.opaque && surface.compositor_opacity == 1.0F;
-      if (surface.image_description)
-        frame.draws.back().color_transform = renderer::working_space_transform(
-            *surface.image_description, card.hdr.active, card.hdr.sdr_white, card.hdr.maximum_luminance);
-      frame.draws.back().background_blur_radius = static_cast<float>(surface.background_blur_radius);
-      frame.draws.back().background_mask_texture = surface.layer_surface;
-      frame.draws.back().background_mask_alpha_threshold = surface.background_blur_ignore_alpha;
-      apply_blur_parameters(frame.draws.back());
-      if (card.overview && root->layer_surface) {
-        auto draw = std::move(frame.draws.back());
-        frame.draws.pop_back();
-        const renderer::Rect area{{card.output.logical_x, card.output.logical_y}, {card.output.logical_width, card.output.logical_height}};
-        for (unsigned scene = 1; scene <= 9; ++scene) {
-          auto projected = backend_scene::overview_layer(draw, area, card.overview_scroll, card.overview_active_tag, card.overview_progress, scene,
-              config_->overview_scene_radius, config_->overview_stack_master, config_->overview_master_ratio / 100.0);
-          if (backend_scene::overview_draw_visible(projected, area)) frame.draws.push_back(std::move(projected));
-        }
-      }
-      continue;
-    }
-    renderer::Rect tag_bounds;
-    if (placement != placements.end()) tag_bounds = placement->bounds;
-    else continue;
-    const auto precise_root = precise_bounds.find(surface.root_id);
-    const renderer::FloatRect root_bounds = precise_root == precise_bounds.end() ? renderer::FloatRect(tag_bounds) : precise_root->second;
-    const auto tag_root = tag ? transform_tag_root(root_bounds, card.output.logical_width, card.output.logical_height, *tag, root->tag_outgoing)
-                               : TagRootSample{tag_bounds, root_bounds, 1.0F};
-    tag_bounds = tag_root.bounds;
-    const float decoration_scale = animated_decoration_scale(*root, tag_bounds);
-    const float border_width = config_->border_width() * decoration_scale;
-    const float inner_radius = config_->radius() * decoration_scale;
-    const float outer_radius = inner_radius + border_width;
-    const auto content = animated_content(*root, tag_bounds);
-    const int content_width = static_cast<int>(content.size.width);
-    const int content_height = static_cast<int>(content.size.height);
-    if (content_width <= 0 || content_height <= 0) continue;
-    const auto animation = card.animations.sample(surface.root_id, now);
-    const auto geometry = surface.toplevel ? window_geometry(surface) : window_geometry(*root);
-    const int goal_width = root->assigned_content_width > 0 ? root->assigned_content_width : geometry.width;
-    const int goal_height = root->assigned_content_height > 0 ? root->assigned_content_height : geometry.height;
-    const renderer::Rect root_texture_bounds{
-        content.origin,
-        {static_cast<std::uint32_t>(std::max<std::int64_t>(
-             1, static_cast<std::int64_t>(geometry.width) * content_width / goal_width)),
-         static_cast<std::uint32_t>(std::max<std::int64_t>(
-             1, static_cast<std::int64_t>(geometry.height) * content_height / goal_height))}};
-    const int relative_x = surface.x - root->x;
-    const int relative_y = surface.y - root->y;
-    const renderer::Rect bounds = surface.toplevel
-                                        ? tag_bounds
-                                       : renderer::Rect{{content.origin.x + (relative_x - geometry.x) * content_width / goal_width,
-                                                          content.origin.y + (relative_y - geometry.y) * content_height / goal_height},
-                                                        {static_cast<std::uint32_t>(std::max(1, surface.width * content_width / goal_width)),
-                                                          static_cast<std::uint32_t>(std::max(1, surface.height * content_height / goal_height))}};
-    const bool root_surface = surface.toplevel;
-    if (root_surface && !root->fullscreen && !card.overview) {
-      const std::uint32_t state = surface.focused ? 1U : 0U;
-      if (auto shadow = backend_scene::shadow_draw(*config_, surface.id, tag_bounds, outer_radius, decoration_scale,
-              (animation ? animation->opacity : 1.0F) * tag_root.opacity * surface.compositor_opacity, state,
-              frame.shader_time)) {
-        backend_scene::camera_geometry(*shadow, *root, surface, tag_bounds);
-        backend_scene::subpixel_geometry(*shadow, tag_bounds, tag_root.precise);
-        // Canvas windows overlap, so their shadows stay in stacking order.
-        if (root->layer_priority == 0 && !root->canvas_camera) {
-          if (!tiled_shadows_at) tiled_shadows_at = frame.draws.size();
-          tiled_shadows.push_back(std::move(*shadow));
-        } else {
-          frame.draws.push_back(std::move(*shadow));
-        }
-      }
-    }
-    frame.draws.push_back({surface.id, bounds,
-                                 (animation ? animation->opacity : 1.0F) * tag_root.opacity * surface.compositor_opacity, {1.0F, 1.0F, 1.0F, 1.0F}, surface.texture,
-                                  root_surface && !root->fullscreen ? outer_radius : 0.0F,
-                              0.0F, surface.toplevel ? source_uv(geometry, surface) : std::array<float, 4>{surface.source_left, surface.source_top, surface.source_right, surface.source_bottom},
-                                surface.popup ? std::nullopt : std::optional<renderer::Rect>{content},
-                                  (surface.popup || root->fullscreen) ? 0.0F : inner_radius});
-    frame.draws.back().opaque = surface.opaque;
-    if (surface.image_description)
-      frame.draws.back().color_transform = renderer::working_space_transform(
-          *surface.image_description, card.hdr.active, card.hdr.sdr_white, card.hdr.maximum_luminance);
-    frame.draws.back().shader_role = renderer::ShaderRole::window;
-    frame.draws.back().shader_name = surface.window_shader;
-    frame.draws.back().toplevel_id = surface.root_id;
-    frame.draws.back().toplevel_bounds = tag_bounds;
-    frame.draws.back().toplevel_state = (surface.focused ? 1U : 0U) |
-        (root->fullscreen ? 2U : 0U) | (surface.popup ? 4U : 0U);
-    frame.draws.back().shader_time = frame.shader_time;
-    // Only non-overlapping tiles share one backdrop; canvas windows must see the windows below.
-    frame.draws.back().shared_backdrop = root_surface && root->layer_priority == 0 && !root->fullscreen &&
-        !root->canvas_camera;
-    if (root_surface) {
-      frame.draws.back().texture_bounds = root_texture_bounds;
-      frame.draws.back().texture_corner_radius = root->fullscreen ? 0.0F : inner_radius;
-    }
-    frame.draws.back().background_blur_radius = static_cast<float>(surface.background_blur_radius);
-    apply_blur_parameters(frame.draws.back(), surface.window_shader);
-    backend_scene::camera_geometry(frame.draws.back(), *root, surface, tag_bounds);
-    backend_scene::subpixel_geometry(frame.draws.back(), tag_bounds, tag_root.precise,
-                                     backend_scene::PixelGrid{output_config.scale_per_mille / 1000.0,
-                                                              {card.output.logical_x, card.output.logical_y}});
-    if (root_surface && !root->fullscreen && std::lround(border_width) > 0) backend_scene::extend_under_border(frame.draws.back());
-    if (card.overview && !backend_scene::overview_draw_visible(frame.draws.back(),
-        {{card.output.logical_x, card.output.logical_y}, {card.output.logical_width, card.output.logical_height}})) frame.draws.pop_back();
-    if (surface.toplevel && !root->fullscreen) {
-      const auto border_animation = card.animations.sample(surface.id, now);
-      if (auto border = backend_scene::border_draw(surface.id, content, tag_bounds, border_width, inner_radius,
-              (border_animation ? border_animation->opacity : 1.0F) * tag_root.opacity, surface.focused ? 1U : 0U,
-              frame.shader_time)) {
-        border->shader_name = surface.border_shader;
-        border->toplevel_id = surface.root_id;
-        backend_scene::camera_geometry(*border, *root, surface, tag_bounds);
-        backend_scene::subpixel_geometry(*border, tag_bounds, tag_root.precise);
-        frame.draws.push_back(std::move(*border));
-      }
-    }
-  }
-  if (tiled_shadows_at)
-    frame.draws.insert(frame.draws.begin() + static_cast<std::ptrdiff_t>(*tiled_shadows_at),
-                       std::make_move_iterator(tiled_shadows.begin()), std::make_move_iterator(tiled_shadows.end()));
+  const renderer::Rect area{{card.output.logical_x, card.output.logical_y}, {card.output.logical_width, card.output.logical_height}};
+  const auto tag = card.scene.advance(area, now, [&](renderer::NodeId surface) { device.dmabuf_textures.erase(surface); });
+  auto frame = card.scene.frame(*config_, card.view(output_config), area, tag, now);
+  frame.damage.push_back({{0, 0}, physical});
   renderer::FramePlan cursor_frame;
   if (cursor_visible_ && !card.hardware_cursor(output_config) && card.cursor_texture != nullptr &&
       card.cursor_width > 0 && card.cursor_height > 0) {
@@ -2325,12 +1825,12 @@ void RuntimeBackend::repaint(DrmOutput& card) {
     if (card.hdr.active) cursor_frame.draws.back().color_transform = card.cursor_encoding();
   }
   card.cursor_composited = !cursor_frame.draws.empty();
-  const bool continue_animation = card.animations.active(now);
+  const bool continue_animation = card.scene.animations.active(now);
   const renderer::Point logical_origin{card.output.logical_x, card.output.logical_y};
-  transform_frame(frame, output_config, physical, logical_origin);
-  transform_frame(cursor_frame, output_config, physical, logical_origin);
+  transform_frame(frame, output_config, physical, logical_origin, true);
+  transform_frame(cursor_frame, output_config, physical, logical_origin, true);
 
-  if (!card.overview && !tag && !continue_animation && cursor_frame.draws.empty() &&
+  if (!card.scene.overview && !tag && !continue_animation && cursor_frame.draws.empty() &&
       !card.needs_modeset && monotonic_ms() - last_capture_ms_ > 2000U && try_direct_scanout(card)) {
     report_tearing(card);
     return;
@@ -2399,13 +1899,13 @@ void RuntimeBackend::repaint(DrmOutput& card) {
 void RuntimeBackend::report_tearing(DrmOutput& card) {
   if (input_target_ == nullptr) return;
   const auto& output_config = config_->output_for(card.output.connector);
-  for (const auto& surface : card.shm_textures) {
+  for (const auto& surface : card.scene.surfaces) {
     if (surface.removed || !surface.toplevel || surface.tearing == TearingMode::vsync) continue;
-    if (surface.id == card.tearing_result.surface) {
-      input_target_->notify_tearing(surface.id, card.tearing_result.torn, card.tearing_result.reason);
+    if (surface.surface_id == card.tearing_result.surface) {
+      input_target_->notify_tearing(surface.surface_id, card.tearing_result.torn, card.tearing_result.reason);
       continue;
     }
-    input_target_->notify_tearing(surface.id, false,
+    input_target_->notify_tearing(surface.surface_id, false,
         !output_config.allow_tearing ? TearingReason::disabled :
         !card.device->async_flips ? TearingReason::unsupported :
         !surface.fullscreen ? TearingReason::not_fullscreen : TearingReason::composited);
@@ -2464,18 +1964,18 @@ void RuntimeBackend::release_direct_frame(DrmOutput& card, std::uint32_t framebu
 // A fullscreen opaque DMA-BUF that exactly fills the mode goes straight to the primary plane.
 bool RuntimeBackend::try_direct_scanout(DrmOutput& card) {
   if (input_target_ == nullptr || card.flip_pending || card.output.transform != OutputTransform::normal) return false;
-  const DrmOutput::ShmTexture* candidate = nullptr;
-  for (auto it = card.shm_textures.rbegin(); it != card.shm_textures.rend(); ++it) {
+  const backend_scene::Surface* candidate = nullptr;
+  for (auto it = card.scene.surfaces.rbegin(); it != card.scene.surfaces.rend(); ++it) {
     if (it->removed || it->texture == nullptr || !it->content_ready) continue;
     candidate = &*it;
     break;
   }
-  if (candidate == nullptr || !candidate->toplevel || !candidate->fullscreen || !candidate->opaque || !candidate->dmabuf ||
+  if (candidate == nullptr || !candidate->toplevel || !candidate->fullscreen || !candidate->opaque || !candidate->scanout ||
       candidate->buffer_id == 0 || candidate->buffer_id == card.direct_failed_buffer ||
       candidate->compositor_opacity < 1.0F || candidate->glass || candidate->background_blur_radius != 0 ||
       candidate->source_left != 0.0F || candidate->source_top != 0.0F || candidate->source_right != 1.0F ||
       candidate->source_bottom != 1.0F) return false;
-  const auto& attributes = *candidate->dmabuf;
+  const auto& attributes = *candidate->scanout;
   if (attributes.width != static_cast<std::uint32_t>(card.mode.hdisplay) ||
       attributes.height != static_cast<std::uint32_t>(card.mode.vdisplay) || attributes.planes.empty() ||
       attributes.planes.size() > 4) return false;
@@ -2529,7 +2029,7 @@ bool RuntimeBackend::try_direct_scanout(DrmOutput& card) {
   bool torn = imported && tear && commit_atomic_output(card, framebuffer, false, true);
   if (tear && !torn) reason = TearingReason::refused;
   if (imported && (torn || commit_atomic_output(card, framebuffer, false))) {
-    card.tearing_result = {candidate->id, torn, reason};
+    card.tearing_result = {candidate->surface_id, torn, reason};
     card.direct_pending = DrmOutput::DirectFrame{framebuffer, candidate->buffer_id};
     card.pending_buffer = -1;
     card.flip_pending = true;
@@ -2998,7 +2498,7 @@ bool RuntimeBackend::create_scanout(DrmOutput& output) {
                                    gbm_bo_get_offset(buffer.bo, plane), modifier});
     }
     std::string error;
-    buffer.image = vlk::Image::import_dmabuf(device.vulkan, attributes, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, &error);
+    buffer.image = vlk::Image::import_dmabuf(device.vulkan, attributes, vk::ImageUsageFlagBits::eColorAttachment, &error);
     buffer.framebuffer = buffer.image == nullptr ? 0 : add_framebuffer(device, buffer.bo);
     if (buffer.image == nullptr || buffer.framebuffer == 0) {
       std::fprintf(stderr, "zwwm: DRM %s: scanout buffer setup failed: %s\n", device.path.c_str(),
@@ -3417,7 +2917,7 @@ void RuntimeBackend::close_drm_output(DrmOutput& output) {
   if (output.direct_pending) release_direct_frame(output, output.direct_pending->framebuffer, output.direct_pending->buffer_id);
   output.direct_front.reset();
   output.direct_pending.reset();
-  output.shm_textures.clear();
+  output.scene.surfaces.clear();
   output.cursor_texture.reset();
   output.release_cursor_plane(device.fd);
   output.cursor_flip = output.cursor_dirty = false;

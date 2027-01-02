@@ -1,9 +1,10 @@
 #pragma once
 
 #include "zwwm/renderer/color.hpp"
-#include "zwwm/renderer/scene.hpp"
+#include "zwwm/renderer/geometry.hpp"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -64,9 +65,12 @@ struct FloatRect {
   bool empty() const { return size.width <= 0 || size.height <= 0; }
 };
 
+// Rounds edges instead of sizes, so neighbours keep touching. Never empty.
+[[nodiscard]] Rect rounded(const FloatRect& rect);
+
 struct DrawGeometry {
   FloatRect bounds, toplevel;
-  std::optional<FloatRect> clip, texture;
+  std::optional<FloatRect> clip = {}, texture = {};
 };
 
 struct DrawCall {
@@ -145,6 +149,8 @@ struct FramePlan {
   float overview_backdrop_opacity = 1.0F;
   float overview_backdrop_blur_radius = 0.0F;
   std::uint32_t overview_backdrop_blur_passes = 3;
+  // Shadows of tiled windows are inserted here, which keeps them below every tiled window.
+  std::optional<std::size_t> tiled_shadows_end;
 };
 
 }  // namespace zwwm::renderer

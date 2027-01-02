@@ -22,18 +22,18 @@ struct FileRequest {
   enum class Mode { open, save, save_files };
   Mode mode = Mode::open;
   std::string title;
-  std::string accept_label;
+  std::string accept_label = {};
   bool multiple = false;
   bool directory = false;
-  std::filesystem::path folder;
+  std::filesystem::path folder = {};
   // Save: the suggested name, or an existing file to replace.
-  std::string name;
-  std::filesystem::path file;
-  std::vector<FileFilter> filters;
-  std::optional<std::size_t> filter;
-  std::vector<Choice> choices;
+  std::string name = {};
+  std::filesystem::path file = {};
+  std::vector<FileFilter> filters = {};
+  std::optional<std::size_t> filter = {};
+  std::vector<Choice> choices = {};
   // SaveFiles: the names written into the chosen folder.
-  std::vector<std::string> files;
+  std::vector<std::string> files = {};
 };
 
 struct FileResult {

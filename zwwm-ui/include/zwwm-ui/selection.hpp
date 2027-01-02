@@ -36,15 +36,15 @@ enum class SelectMode { region, window, output, color };
 
 struct SelectionResult {
   SelectMode mode = SelectMode::region;
-  std::string output;
+  std::string output = {};
   // Logical, output-local; the whole output for SelectMode::output.
-  Rect area;
+  Rect area = {};
   std::uint64_t window = 0;
   // The frozen pixels inside `area`; for a window, decorations included, a
   // stand-in when capturing the window itself fails.
-  vw::Bitmap pixels;
+  vw::Bitmap pixels = {};
   // pixels at full depth as PQ BT.2020, from an HDR output; empty otherwise.
-  vw::Bitmap hdr_pixels;
+  vw::Bitmap hdr_pixels = {};
   std::array<double, 3> color{};
 };
 

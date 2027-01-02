@@ -8,7 +8,7 @@ zwwm is split into libraries that can be built on their own. The compositor ties
 | `zwayland/` | Wayland server and client runtime |
 | `zwayland-scanner/` | Generates C++ from protocol files |
 | `zwwm-protocols/` | Protocol sources, both upstream and zwwm's own |
-| `zwwm-renderer/` | Scene, damage tracking and Vulkan drawing |
+| `zwwm-renderer/` | Windows, popups and layers as textures, and Vulkan drawing |
 | `zwwm-vlk/` | Vulkan device, images and DMA-BUF import |
 | `zw-lang/` | Config parser and validator |
 | `zwwmctl/` | Command-line control |

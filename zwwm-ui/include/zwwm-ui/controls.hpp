@@ -31,7 +31,7 @@ struct ButtonProps {
   bool enabled = true;
   float min_width = 88.0F;
   float height = 34.0F;
-  std::function<void()> on_click;
+  std::function<void()> on_click = {};
 };
 vw::Widget button(vw::Ui& ui, const ButtonProps& props);
 
@@ -39,7 +39,7 @@ struct CheckProps {
   std::string text;
   bool checked = false;
   bool enabled = true;
-  std::function<void(bool)> on_toggle;
+  std::function<void(bool)> on_toggle = {};
 };
 vw::Widget checkbox(vw::Ui& ui, const CheckProps& props);
 
@@ -59,16 +59,16 @@ vw::Widget letter_glyph(vw::Ui& ui, float size, std::string_view text);
 struct Choice {
   std::string id;
   std::string label;
-  std::vector<std::pair<std::string, std::string>> options;
-  std::string selected;
+  std::vector<std::pair<std::string, std::string>> options = {};
+  std::string selected = {};
 };
 vw::Widget choice(vw::Ui& ui, Choice& choice);
 
 // Dialog title, body, `content` and bottom-right `buttons`, all drawn over its background.
 struct DialogFrame {
   float width = 460.0F;
-  std::string title;
-  std::string body;
+  std::string title = {};
+  std::string body = {};
 };
 using WidgetsBuilder = std::function<std::vector<vw::Widget>(vw::Ui&)>;
 vw::Widget dialog(vw::Ui& ui, const DialogFrame& frame, const WidgetsBuilder& content,

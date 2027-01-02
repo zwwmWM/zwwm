@@ -327,13 +327,13 @@ void FileBrowser::build(vw::Ui& ui) {
   const float location_width = width - x - pad - 120.0F - search_width - 8.0F;
   place_at(ui.text_field({.id = "location-" + id, .value = folder_.string(), .placeholder = "Type a path",
                           .width = location_width, .height = 34.0F, .radius = 17.0F,
-                          .color = theme().panel, .border_color = theme().panel, .focus_color = theme().accent,
+                          .color = theme().raised, .border_color = theme().raised, .focus_color = theme().accent,
                           .text_color = theme().text, .placeholder_color = theme().muted, .font = theme().font,
                           .on_submit = [this](const std::string& text) { submit_location(text); }}),
            pad);
   place_at(ui.text_field({.id = "search-" + id, .value = query_, .placeholder = "Search",
                           .width = search_width, .height = 34.0F, .radius = 17.0F,
-                          .color = theme().panel, .border_color = theme().panel, .focus_color = theme().accent,
+                          .color = theme().raised, .border_color = theme().raised, .focus_color = theme().accent,
                           .text_color = theme().text, .placeholder_color = theme().muted, .font = theme().font,
                           .autofocus = !save,
                           .on_change = [this](const std::string& text) { search(text); },
@@ -375,7 +375,7 @@ void FileBrowser::build(vw::Ui& ui) {
     const vw::Widget caption = label(ui, {.text = "Name", .color = theme().muted});
     const vw::Widget field = ui.text_field({.id = "name-" + id, .value = name_, .placeholder = "File name",
                                             .width = width - 2 * pad - caption.width - 12.0F, .height = 34.0F,
-                                            .radius = 17.0F, .color = theme().panel, .border_color = theme().panel,
+                                            .radius = 17.0F, .color = theme().raised, .border_color = theme().raised,
                                             .focus_color = theme().accent, .text_color = theme().text,
                                             .placeholder_color = theme().muted, .font = theme().font,
                                             .autofocus = true,

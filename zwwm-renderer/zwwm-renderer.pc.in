@@ -1,0 +1,12 @@
+prefix=@CMAKE_INSTALL_PREFIX@
+libdir=@CMAKE_INSTALL_FULL_LIBDIR@
+includedir=@CMAKE_INSTALL_FULL_INCLUDEDIR@
+
+Name: zwwm-renderer
+Description: Windows, popups and layers drawn as textures with Vulkan
+Version: @ZWWM_RENDERER_VERSION@
+Requires: zwwm-vlk
+Requires.private: libpng
+Libs: -L${libdir} -lzwwm-renderer
+Libs.private: -lglslang -lSPIRV -lglslang-default-resource-limits
+Cflags: -I${includedir}

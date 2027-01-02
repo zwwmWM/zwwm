@@ -2,7 +2,7 @@
 
 #include "zwwm/renderer/dmabuf.hpp"
 #include "zwwm/renderer/frame.hpp"
-#include "zwwm/renderer/scene.hpp"
+#include "zwwm/renderer/geometry.hpp"
 
 #include <array>
 #include <cstdint>
@@ -35,9 +35,6 @@ class VulkanRenderer {
   [[nodiscard]] const std::string& last_error() const;
   [[nodiscard]] const std::shared_ptr<vlk::Device>& device() const;
 
-  [[nodiscard]] bool bind_texture(TextureHandle handle, TextureRef texture);
-  void unbind_texture(TextureHandle handle);
-
   // Reallocates `texture` when absent, imported, or differently sized.
   [[nodiscard]] TextureRef upload(TextureRef texture, const std::uint32_t* pixels, std::uint32_t width,
                                   std::uint32_t height, std::uint32_t row_pixels,
@@ -66,7 +63,6 @@ class VulkanRenderer {
   // render_pixels gives top-down XRGB8888; read_pixels the texture's own XRGB8888 or XBGR2101010.
   [[nodiscard]] bool render_pixels(const FramePlan& frame, Size target_size, std::vector<std::uint32_t>* pixels);
   [[nodiscard]] bool read_pixels(const TextureRef& texture, std::vector<std::uint32_t>* pixels);
-  [[nodiscard]] FramePlan build_frame(const Scene& scene, const DamageRegion& damage) const;
 
  private:
   struct State;

@@ -62,6 +62,10 @@ The flake also exports `packages.<system>.zwwm-no-xwayland` and a NixOS module:
 `settings` and `zterm.settings` take `.zw` settings as Nix attrs; `extraConfig`
 appends raw `.zw`.
 
+`homeModules.default` is the Home Manager version. It writes your own
+`~/.config/zwwm/config.zw` and checks it while building. See
+[NixOS and Nix](website/docs/nixos.md#home-manager).
+
 `zwayland`, `zwayland-scanner` and `zwwm-protocols` are also exported as
 packages and through `overlays.default`, with CMake and pkg-config files.
 
@@ -143,7 +147,7 @@ Material You Quickshell shell with a native zwwm plugin.
 ## Components
 
 - `zwwm/`: compositor, backends, input, layout, Xwayland
-- [`zwwm-renderer/`](zwwm-renderer/README.md): scene and Vulkan rendering
+- [`zwwm-renderer/`](zwwm-renderer/README.md): window textures and Vulkan rendering
 - [`zwwm-vlk/`](zwwm-vlk/README.md): Vulkan device and DMA-BUF import
 - `zwayland/`: Wayland client/server runtime
 - `zwayland-scanner/`: binding generator for Wayland XML and [zxml](zwwm-protocols/ZXML.md)

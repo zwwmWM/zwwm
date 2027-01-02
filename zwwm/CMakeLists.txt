@@ -94,7 +94,7 @@ target_compile_options(zwwm_compositor PRIVATE -Wall -Wextra -Wpedantic -Werror)
 zwwm_freebsd_patch(zwwm_compositor)
 
 add_executable(zwwm src/main.cpp src/plugin_loader.cpp src/config_notifier.cpp src/manager_protocol.cpp src/nested_backend.cpp src/runtime_backend.cpp src/portal_capture.cpp)
-target_sources(zwwm PRIVATE src/nested_backend_touch.cpp)
+target_sources(zwwm PRIVATE src/nested_backend_touch.cpp src/backend/scene.cpp)
 target_sources(zwwm PRIVATE src/window_manager_protocol.cpp)
 target_sources(zwwm PRIVATE src/layout_manager_protocol.cpp)
 target_sources(zwwm PRIVATE src/client_connection_protocol.cpp)

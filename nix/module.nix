@@ -35,7 +35,7 @@ in {
         layout = { default = "master-stack"; inner-gap = 8; };
         bind = [ [ "Mod4" "Return" "exec" "zterm" ] ];
       }'';
-      description = "Recursive native zw settings written to /etc/xdg/zwwm/config.zw. Bindings may be a list of four-element lists.";
+      description = "Recursive native zw settings written to /etc/xdg/zwwm/config.zw. bind, rule and layer-rule take lists.";
     };
 
     extraConfig = lib.mkOption {

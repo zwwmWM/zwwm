@@ -37,7 +37,7 @@ class Captures {
     // Non-zero for a window capture, which is retried.
     std::uint64_t toplevel = 0;
     bool cursor = false;
-    std::optional<DmabufTarget> target;
+    std::optional<DmabufTarget> target = {};
     int attempts = 0;
     std::uint64_t timer = 0;
   };

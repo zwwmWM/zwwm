@@ -228,7 +228,7 @@ zw_lang = static_library(
 )
 zw_lang_dep = declare_dependency(link_with: zw_lang, include_directories: zw_lang_inc)
 
-vulkan = dependency('vulkan', version: '>=1.3')
+vulkan = dependency('vulkan', version: '>=1.4.309')
 libdrm = dependency('libdrm')
 libpng = dependency('libpng')
 glslang = dependency(
@@ -244,8 +244,6 @@ if not glslang.found()
     cpp_compiler.find_library('glslang-default-resource-limits'),
   ])
 endif
-# Vulkan create-info structs are filled with partial designated initializers.
-vulkan_cpp = strict_cpp + ['-Wno-missing-designated-field-initializers']
 
 zwwm_vlk_inc = include_directories('zwwm-vlk/include')
 zwwm_vlk_sources = []
@@ -257,7 +255,7 @@ zwwm_vlk = static_library(
   zwwm_vlk_sources,
   include_directories: [zwwm_vlk_inc] + (freebsd ? [include_directories('zwwm-vlk/src')] : []),
   dependencies: [zwayland_client_dep, vulkan, libdrm],
-  cpp_args: vulkan_cpp,
+  cpp_args: strict_cpp,
 )
 zwwm_vlk_dep = declare_dependency(
   link_with: zwwm_vlk,
@@ -267,17 +265,18 @@ zwwm_vlk_dep = declare_dependency(
 
 renderer_inc = include_directories('zwwm-renderer/include')
 zwwm_renderer = static_library(
-  'zwwm_renderer',
+  'zwwm-renderer',
   [
     'zwwm-renderer/src/color.cpp',
     'zwwm-renderer/src/aces.cpp',
-    'zwwm-renderer/src/scene.cpp',
+    'zwwm-renderer/src/geometry.cpp',
     'zwwm-renderer/src/shader_compiler.cpp',
     'zwwm-renderer/src/vulkan.cpp',
+    'zwwm-renderer/src/window.cpp',
   ],
   include_directories: [renderer_inc, root_inc],
   dependencies: [zwwm_vlk_dep, libpng, glslang],
-  cpp_args: vulkan_cpp + data_cpp,
+  cpp_args: strict_cpp + data_cpp,
 )
 zwwm_renderer_dep = declare_dependency(
   link_with: zwwm_renderer,
@@ -537,6 +536,7 @@ zwwm = executable(
     'zwwm/src/layout_manager_protocol.cpp',
     freebsd_patched.get('zwwm/src/nested_backend.cpp', 'zwwm/src/nested_backend.cpp'),
     'zwwm/src/nested_backend_touch.cpp',
+    'zwwm/src/backend/scene.cpp',
     freebsd_patched.get('zwwm/src/runtime_backend.cpp', 'zwwm/src/runtime_backend.cpp'),
     freebsd_patched.get('zwwm/src/portal_capture.cpp', 'zwwm/src/portal_capture.cpp'),
   ],

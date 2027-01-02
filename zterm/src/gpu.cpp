@@ -47,8 +47,8 @@ int render_node(dev_t device) {
   return result;
 }
 
-void check(VkResult result, const char* what) {
-  if (result != VK_SUCCESS) throw std::runtime_error(std::string(what) + " failed");
+void check(vk::Result result, const char* what) {
+  if (result != vk::Result::eSuccess) throw std::runtime_error(std::string(what) + " failed");
 }
 
 }  // namespace
@@ -74,14 +74,14 @@ Gpu::~Gpu() {
     buffers_.clear();
     atlas_.reset();
     color_atlas_.reset();
-    const VkDevice device = vulkan_->handle();
-    for (const auto pipeline : pipelines_) if (pipeline != VK_NULL_HANDLE) vkDestroyPipeline(device, pipeline, nullptr);
-    if (fragment_ != VK_NULL_HANDLE) vkDestroyShaderModule(device, fragment_, nullptr);
-    if (vertex_ != VK_NULL_HANDLE) vkDestroyShaderModule(device, vertex_, nullptr);
-    if (pool_ != VK_NULL_HANDLE) vkDestroyDescriptorPool(device, pool_, nullptr);
-    if (layout_ != VK_NULL_HANDLE) vkDestroyPipelineLayout(device, layout_, nullptr);
-    if (set_layout_ != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(device, set_layout_, nullptr);
-    if (sampler_ != VK_NULL_HANDLE) vkDestroySampler(device, sampler_, nullptr);
+    const vk::Device device = vulkan_->handle();
+    for (const auto pipeline : pipelines_) if (pipeline != nullptr) device.destroyPipeline(pipeline, nullptr);
+    if (fragment_ != nullptr) device.destroyShaderModule(fragment_, nullptr);
+    if (vertex_ != nullptr) device.destroyShaderModule(vertex_, nullptr);
+    if (pool_ != nullptr) device.destroyDescriptorPool(pool_, nullptr);
+    if (layout_ != nullptr) device.destroyPipelineLayout(layout_, nullptr);
+    if (set_layout_ != nullptr) device.destroyDescriptorSetLayout(set_layout_, nullptr);
+    if (sampler_ != nullptr) device.destroySampler(sampler_, nullptr);
     vulkan_.reset();
   }
   buffers_.clear();
@@ -113,171 +113,154 @@ void Gpu::initialize(dev_t device, const std::vector<Format>& formats, FontFamil
   }
   if (!format_) throw std::runtime_error("no shared GPU buffer format");
 
-  atlas_ = zwwm::vlk::Image::create_array(vulkan_, atlas_size, atlas_size, atlas_layers, VK_FORMAT_R8_UNORM, 0, &error);
+  atlas_ = zwwm::vlk::Image::create_array(vulkan_, atlas_size, atlas_size, atlas_layers, vk::Format::eR8Unorm, {}, &error);
   color_atlas_ = atlas_ == nullptr ? nullptr :
-      zwwm::vlk::Image::create_array(vulkan_, atlas_size, atlas_size, 1, VK_FORMAT_R8G8B8A8_UNORM, 0, &error);
+      zwwm::vlk::Image::create_array(vulkan_, atlas_size, atlas_size, 1, vk::Format::eR8G8B8A8Unorm, {}, &error);
   if (color_atlas_ == nullptr) throw std::runtime_error("cannot allocate glyph atlases: " + error);
   {
     // Atlases start readable so unused layers sample as empty.
     auto commands = vulkan_->begin(&error);
     if (!commands) throw std::runtime_error("cannot record atlas setup: " + error);
-    atlas_->transition(commands.get(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, true);
-    color_atlas_->transition(commands.get(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, true);
+    atlas_->transition(commands.get(), vk::ImageLayout::eShaderReadOnlyOptimal, true);
+    color_atlas_->transition(commands.get(), vk::ImageLayout::eShaderReadOnlyOptimal, true);
     if (!vulkan_->submit(commands, nullptr, false, &error)) throw std::runtime_error("cannot submit atlas setup: " + error);
   }
-  const VkDevice handle = vulkan_->handle();
-  const VkSamplerCreateInfo sampler{
-      .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
-      .magFilter = VK_FILTER_LINEAR,
-      .minFilter = VK_FILTER_LINEAR,
-      .mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST,
-      .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
-      .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
-      .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+  const vk::Device handle = vulkan_->handle();
+  const vk::SamplerCreateInfo sampler{
+      .magFilter = vk::Filter::eLinear,
+      .minFilter = vk::Filter::eLinear,
+      .mipmapMode = vk::SamplerMipmapMode::eNearest,
+      .addressModeU = vk::SamplerAddressMode::eClampToEdge,
+      .addressModeV = vk::SamplerAddressMode::eClampToEdge,
+      .addressModeW = vk::SamplerAddressMode::eClampToEdge,
   };
-  check(vkCreateSampler(handle, &sampler, nullptr, &sampler_), "vkCreateSampler");
-  const std::array<VkSampler, 2> immutable{sampler_, sampler_};
-  const std::array<VkDescriptorSetLayoutBinding, 2> bindings{{
-      {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, &immutable[0]},
-      {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, &immutable[1]},
+  check(handle.createSampler(&sampler, nullptr, &sampler_), "vkCreateSampler");
+  const std::array<vk::Sampler, 2> immutable{sampler_, sampler_};
+  const std::array<vk::DescriptorSetLayoutBinding, 2> bindings{{
+      {0, vk::DescriptorType::eCombinedImageSampler, 1, vk::ShaderStageFlagBits::eFragment, &immutable[0]},
+      {1, vk::DescriptorType::eCombinedImageSampler, 1, vk::ShaderStageFlagBits::eFragment, &immutable[1]},
   }};
-  const VkDescriptorSetLayoutCreateInfo set_info{
-      .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+  const vk::DescriptorSetLayoutCreateInfo set_info{
       .bindingCount = static_cast<std::uint32_t>(bindings.size()),
       .pBindings = bindings.data(),
   };
-  check(vkCreateDescriptorSetLayout(handle, &set_info, nullptr, &set_layout_), "vkCreateDescriptorSetLayout");
-  const VkPushConstantRange push{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(Push)};
-  const VkPipelineLayoutCreateInfo layout_info{
-      .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+  check(handle.createDescriptorSetLayout(&set_info, nullptr, &set_layout_), "vkCreateDescriptorSetLayout");
+  const vk::PushConstantRange push{vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment, 0, sizeof(Push)};
+  const vk::PipelineLayoutCreateInfo layout_info{
       .setLayoutCount = 1,
       .pSetLayouts = &set_layout_,
       .pushConstantRangeCount = 1,
       .pPushConstantRanges = &push,
   };
-  check(vkCreatePipelineLayout(handle, &layout_info, nullptr, &layout_), "vkCreatePipelineLayout");
-  const VkDescriptorPoolSize pool_size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2};
-  const VkDescriptorPoolCreateInfo pool_info{
-      .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+  check(handle.createPipelineLayout(&layout_info, nullptr, &layout_), "vkCreatePipelineLayout");
+  const vk::DescriptorPoolSize pool_size{vk::DescriptorType::eCombinedImageSampler, 2};
+  const vk::DescriptorPoolCreateInfo pool_info{
       .maxSets = 1,
       .poolSizeCount = 1,
       .pPoolSizes = &pool_size,
   };
-  check(vkCreateDescriptorPool(handle, &pool_info, nullptr, &pool_), "vkCreateDescriptorPool");
-  const VkDescriptorSetAllocateInfo allocate{
-      .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+  check(handle.createDescriptorPool(&pool_info, nullptr, &pool_), "vkCreateDescriptorPool");
+  const vk::DescriptorSetAllocateInfo allocate{
       .descriptorPool = pool_,
       .descriptorSetCount = 1,
       .pSetLayouts = &set_layout_,
   };
-  check(vkAllocateDescriptorSets(handle, &allocate, &set_), "vkAllocateDescriptorSets");
-  const std::array<VkDescriptorImageInfo, 2> images{{
-      {VK_NULL_HANDLE, atlas_->view(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
-      {VK_NULL_HANDLE, color_atlas_->view(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+  check(handle.allocateDescriptorSets(&allocate, &set_), "vkAllocateDescriptorSets");
+  const std::array<vk::DescriptorImageInfo, 2> images{{
+      {nullptr, atlas_->view(), vk::ImageLayout::eShaderReadOnlyOptimal},
+      {nullptr, color_atlas_->view(), vk::ImageLayout::eShaderReadOnlyOptimal},
   }};
-  const std::array<VkWriteDescriptorSet, 2> writes{{
-      {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set_, .dstBinding = 0, .descriptorCount = 1,
-       .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &images[0]},
-      {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set_, .dstBinding = 1, .descriptorCount = 1,
-       .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &images[1]},
+  const std::array<vk::WriteDescriptorSet, 2> writes{{
+      {.dstSet = set_, .dstBinding = 0, .descriptorCount = 1,
+       .descriptorType = vk::DescriptorType::eCombinedImageSampler, .pImageInfo = &images[0]},
+      {.dstSet = set_, .dstBinding = 1, .descriptorCount = 1,
+       .descriptorType = vk::DescriptorType::eCombinedImageSampler, .pImageInfo = &images[1]},
   }};
-  vkUpdateDescriptorSets(handle, static_cast<std::uint32_t>(writes.size()), writes.data(), 0, nullptr);
+  handle.updateDescriptorSets(static_cast<std::uint32_t>(writes.size()), writes.data(), 0, nullptr);
   create_pipelines();
   set_font_size(size);
 }
 
 void Gpu::create_pipelines() {
-  const VkDevice handle = vulkan_->handle();
-  const VkShaderModuleCreateInfo vertex{
-      .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+  const vk::Device handle = vulkan_->handle();
+  const vk::ShaderModuleCreateInfo vertex{
       .codeSize = sizeof(terminal_vertex_spirv),
       .pCode = terminal_vertex_spirv,
   };
-  const VkShaderModuleCreateInfo fragment{
-      .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+  const vk::ShaderModuleCreateInfo fragment{
       .codeSize = sizeof(terminal_fragment_spirv),
       .pCode = terminal_fragment_spirv,
   };
-  check(vkCreateShaderModule(handle, &vertex, nullptr, &vertex_), "vkCreateShaderModule");
-  check(vkCreateShaderModule(handle, &fragment, nullptr, &fragment_), "vkCreateShaderModule");
-  const VkVertexInputBindingDescription binding{0, sizeof(Instance), VK_VERTEX_INPUT_RATE_INSTANCE};
-  const std::array<VkVertexInputAttributeDescription, 4> attributes{{
-      {0, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Instance, x)},
-      {1, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Instance, u)},
-      {2, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Instance, r)},
-      {3, 0, VK_FORMAT_R32_SFLOAT, offsetof(Instance, layer)},
+  check(handle.createShaderModule(&vertex, nullptr, &vertex_), "vkCreateShaderModule");
+  check(handle.createShaderModule(&fragment, nullptr, &fragment_), "vkCreateShaderModule");
+  const vk::VertexInputBindingDescription binding{0, sizeof(Instance), vk::VertexInputRate::eInstance};
+  const std::array<vk::VertexInputAttributeDescription, 4> attributes{{
+      {0, 0, vk::Format::eR32G32B32A32Sfloat, offsetof(Instance, x)},
+      {1, 0, vk::Format::eR32G32B32A32Sfloat, offsetof(Instance, u)},
+      {2, 0, vk::Format::eR32G32B32A32Sfloat, offsetof(Instance, r)},
+      {3, 0, vk::Format::eR32Sfloat, offsetof(Instance, layer)},
   }};
-  const VkPipelineVertexInputStateCreateInfo vertex_input{
-      .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
+  const vk::PipelineVertexInputStateCreateInfo vertex_input{
       .vertexBindingDescriptionCount = 1,
       .pVertexBindingDescriptions = &binding,
       .vertexAttributeDescriptionCount = static_cast<std::uint32_t>(attributes.size()),
       .pVertexAttributeDescriptions = attributes.data(),
   };
-  const VkPipelineInputAssemblyStateCreateInfo assembly{
-      .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
-      .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+  const vk::PipelineInputAssemblyStateCreateInfo assembly{
+      .topology = vk::PrimitiveTopology::eTriangleList,
   };
-  const VkPipelineViewportStateCreateInfo viewport{
-      .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
+  const vk::PipelineViewportStateCreateInfo viewport{
       .viewportCount = 1,
       .scissorCount = 1,
   };
-  const VkPipelineRasterizationStateCreateInfo raster{
-      .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
-      .polygonMode = VK_POLYGON_MODE_FILL,
-      .cullMode = VK_CULL_MODE_NONE,
+  const vk::PipelineRasterizationStateCreateInfo raster{
+      .polygonMode = vk::PolygonMode::eFill,
+      .cullMode = vk::CullModeFlagBits::eNone,
       .lineWidth = 1.0f,
   };
-  const VkPipelineMultisampleStateCreateInfo multisample{
-      .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
-      .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
+  const vk::PipelineMultisampleStateCreateInfo multisample{
+      .rasterizationSamples = vk::SampleCountFlagBits::e1,
   };
-  constexpr std::array<VkDynamicState, 2> dynamic{VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
-  const VkPipelineDynamicStateCreateInfo dynamic_state{
-      .sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
+  constexpr std::array<vk::DynamicState, 2> dynamic{vk::DynamicState::eViewport, vk::DynamicState::eScissor};
+  const vk::PipelineDynamicStateCreateInfo dynamic_state{
       .dynamicStateCount = static_cast<std::uint32_t>(dynamic.size()),
       .pDynamicStates = dynamic.data(),
   };
-  const VkFormat format = VK_FORMAT_B8G8R8A8_UNORM;
-  const VkPipelineRenderingCreateInfo rendering{
-      .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
+  const vk::Format format = vk::Format::eB8G8R8A8Unorm;
+  const vk::PipelineRenderingCreateInfo rendering{
       .colorAttachmentCount = 1,
       .pColorAttachmentFormats = &format,
   };
-  constexpr auto all = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+  constexpr auto all = vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG | vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA;
   for (const auto pass : {Pass::Opaque, Pass::Blended, Pass::Inverted, Pass::Glyphs}) {
-    const VkBool32 glyphs = pass == Pass::Glyphs ? VK_TRUE : VK_FALSE;
-    const VkSpecializationMapEntry entry{0, 0, sizeof(VkBool32)};
-    const VkSpecializationInfo specialization{1, &entry, sizeof(glyphs), &glyphs};
-    const std::array<VkPipelineShaderStageCreateInfo, 2> stages{{
-        {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT,
-         .module = vertex_, .pName = "main"},
-        {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
-         .module = fragment_, .pName = "main", .pSpecializationInfo = &specialization},
+    const vk::Bool32 glyphs = pass == Pass::Glyphs ? vk::True : vk::False;
+    const vk::SpecializationMapEntry entry{0, 0, sizeof(vk::Bool32)};
+    const vk::SpecializationInfo specialization{1, &entry, sizeof(glyphs), &glyphs};
+    const std::array<vk::PipelineShaderStageCreateInfo, 2> stages{{
+        {.stage = vk::ShaderStageFlagBits::eVertex, .module = vertex_, .pName = "main"},
+        {.stage = vk::ShaderStageFlagBits::eFragment, .module = fragment_, .pName = "main",
+         .pSpecializationInfo = &specialization},
     }};
-    VkPipelineColorBlendAttachmentState attachment{
-        .blendEnable = pass == Pass::Opaque ? VK_FALSE : VK_TRUE,
-        .srcColorBlendFactor = VK_BLEND_FACTOR_ONE,
-        .dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
-        .colorBlendOp = VK_BLEND_OP_ADD,
-        .srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE,
-        .dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
-        .alphaBlendOp = VK_BLEND_OP_ADD,
+    vk::PipelineColorBlendAttachmentState attachment{
+        .blendEnable = pass == Pass::Opaque ? vk::False : vk::True,
+        .srcColorBlendFactor = vk::BlendFactor::eOne,
+        .dstColorBlendFactor = vk::BlendFactor::eOneMinusSrcAlpha,
+        .colorBlendOp = vk::BlendOp::eAdd,
+        .srcAlphaBlendFactor = vk::BlendFactor::eOne,
+        .dstAlphaBlendFactor = vk::BlendFactor::eOneMinusSrcAlpha,
+        .alphaBlendOp = vk::BlendOp::eAdd,
         .colorWriteMask = all,
     };
     if (pass == Pass::Inverted) {
-      attachment.srcColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR;
-      attachment.dstColorBlendFactor = VK_BLEND_FACTOR_ZERO;
-      attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+      attachment.srcColorBlendFactor = vk::BlendFactor::eOneMinusDstColor;
+      attachment.dstColorBlendFactor = vk::BlendFactor::eZero;
+      attachment.dstAlphaBlendFactor = vk::BlendFactor::eZero;
     }
-    const VkPipelineColorBlendStateCreateInfo blend{
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
+    const vk::PipelineColorBlendStateCreateInfo blend{
         .attachmentCount = 1,
         .pAttachments = &attachment,
     };
-    const VkGraphicsPipelineCreateInfo info{
-        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+    const vk::GraphicsPipelineCreateInfo info{
         .pNext = &rendering,
         .stageCount = static_cast<std::uint32_t>(stages.size()),
         .pStages = stages.data(),
@@ -290,8 +273,8 @@ void Gpu::create_pipelines() {
         .pDynamicState = &dynamic_state,
         .layout = layout_,
     };
-    check(vkCreateGraphicsPipelines(handle, VK_NULL_HANDLE, 1, &info, nullptr,
-                                    &pipelines_[static_cast<std::size_t>(pass)]),
+    check(handle.createGraphicsPipelines(nullptr, 1, &info, nullptr,
+                                         &pipelines_[static_cast<std::size_t>(pass)]),
           "vkCreateGraphicsPipelines");
   }
 }
@@ -422,7 +405,7 @@ std::unique_ptr<Gpu::Buffer> Gpu::create_buffer(zwayland::client::Proxy& dmabuf)
                                  gbm_bo_get_offset(buffer->bo, plane), modifier});
   }
   std::string error;
-  buffer->image = zwwm::vlk::Image::import_dmabuf(vulkan_, attributes, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, &error);
+  buffer->image = zwwm::vlk::Image::import_dmabuf(vulkan_, attributes, vk::ImageUsageFlagBits::eColorAttachment, &error);
   if (buffer->image == nullptr) {
     close_fds();
     throw std::runtime_error("cannot import the GPU framebuffer into Vulkan: " + error);
@@ -579,7 +562,7 @@ bool Gpu::draw(Terminal& terminal, zwayland::client::Proxy& surface, zwayland::c
   }
   std::vector<Instance> cursor_quad, cursor_text;
   Pass cursor_pass = Pass::Blended;
-  VkRect2D cursor_cell{};
+  vk::Rect2D cursor_cell{};
   const auto position = terminal.cursor_position();
   const auto style = terminal.cursor_style();
   if ((cursor || !style.blink) && !terminal.has_selection() && terminal.cursor_at(position.row, position.col)) {
@@ -600,9 +583,9 @@ bool Gpu::draw(Terminal& terminal, zwayland::client::Proxy& surface, zwayland::c
       auto glyph = *cursor_glyph_; const auto foreground = cursor_text_.value_or(background_);
       glyph.r = foreground.red/255.f; glyph.g = foreground.green/255.f; glyph.b = foreground.blue/255.f;
       cursor_text.push_back(glyph);
-      cursor_cell = {{static_cast<std::int32_t>(padding_x_ + position.col * cell_width_),
-                      static_cast<std::int32_t>(padding_y_ + position.row * cell_height_)},
-                     {static_cast<std::uint32_t>(width), cell_height_}};
+      cursor_cell = vk::Rect2D{{static_cast<std::int32_t>(padding_x_ + position.col * cell_width_),
+                                static_cast<std::int32_t>(padding_y_ + position.row * cell_height_)},
+                               {static_cast<std::uint32_t>(width), cell_height_}};
     }
   }
 
@@ -625,54 +608,53 @@ bool Gpu::draw(Terminal& terminal, zwayland::client::Proxy& surface, zwayland::c
 
   auto commands = vulkan_->begin(&error);
   if (!commands) throw std::runtime_error("cannot record a terminal frame: " + error);
-  const VkCommandBuffer cb = commands.get();
+  const vk::CommandBuffer cb = commands.get();
   auto& image = *target->image;
   // Wait for the compositor to finish reading this buffer's previous frame.
-  (void)commands.wait_sync_file(image.export_sync_file(true), VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT);
-  image.transition(cb, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, true);
-  VkRenderingAttachmentInfo attachment{
-      .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+  (void)commands.wait_sync_file(image.export_sync_file(true), vk::PipelineStageFlagBits2::eColorAttachmentOutput);
+  image.transition(cb, vk::ImageLayout::eColorAttachmentOptimal, true);
+  vk::RenderingAttachmentInfo attachment{
       .imageView = image.view(),
-      .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-      .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
-      .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+      .imageLayout = vk::ImageLayout::eColorAttachmentOptimal,
+      .loadOp = vk::AttachmentLoadOp::eClear,
+      .storeOp = vk::AttachmentStoreOp::eStore,
   };
-  attachment.clearValue.color = {{background_.red / 255.f * background_opacity_, background_.green / 255.f * background_opacity_,
-                                  background_.blue / 255.f * background_opacity_, background_opacity_}};
-  const VkRenderingInfo rendering{
-      .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
+  attachment.clearValue.color = vk::ClearColorValue{
+      background_.red / 255.f * background_opacity_, background_.green / 255.f * background_opacity_,
+      background_.blue / 255.f * background_opacity_, background_opacity_};
+  const vk::RenderingInfo rendering{
       .renderArea = {{0, 0}, {width_, height_}},
       .layerCount = 1,
       .colorAttachmentCount = 1,
       .pColorAttachments = &attachment,
   };
-  vkCmdBeginRendering(cb, &rendering);
-  const VkViewport viewport{float(padding_x_), float(padding_y_), float(content_width()), float(content_height()), 0, 1};
-  const VkRect2D content{{static_cast<std::int32_t>(padding_x_), static_cast<std::int32_t>(padding_y_)},
-                         {content_width(), content_height()}};
-  vkCmdSetViewport(cb, 0, 1, &viewport);
-  vkCmdSetScissor(cb, 0, 1, &content);
+  cb.beginRendering(&rendering);
+  const vk::Viewport viewport{float(padding_x_), float(padding_y_), float(content_width()), float(content_height()), 0, 1};
+  const vk::Rect2D content{{static_cast<std::int32_t>(padding_x_), static_cast<std::int32_t>(padding_y_)},
+                           {content_width(), content_height()}};
+  cb.setViewport(0, 1, &viewport);
+  cb.setScissor(0, 1, &content);
   const Push push{{float(content_width()), float(content_height())}};
-  vkCmdPushConstants(cb, layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), &push);
-  vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &set_, 0, nullptr);
+  cb.pushConstants(layout_, vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment, 0, sizeof(push), &push);
+  cb.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, layout_, 0, 1, &set_, 0, nullptr);
   if (vertices != nullptr) {
-    const VkDeviceSize offset = 0;
-    vkCmdBindVertexBuffers(cb, 0, 1, &vertices->buffer, &offset);
+    const vk::DeviceSize offset = 0;
+    cb.bindVertexBuffers(0, 1, &vertices->buffer, &offset);
   }
   const auto run = [&](Pass pass, Range range) {
     if (range.count == 0) return;
-    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines_[static_cast<std::size_t>(pass)]);
-    vkCmdDraw(cb, 6, range.count, 0, range.first);
+    cb.bindPipeline(vk::PipelineBindPoint::eGraphics, pipelines_[static_cast<std::size_t>(pass)]);
+    cb.draw(6, range.count, 0, range.first);
   };
   run(Pass::Opaque, backgrounds);
   run(Pass::Blended, selections);
   run(Pass::Glyphs, text);
   run(cursor_pass, cursor_range);
   if (cursor_glyph.count != 0) {
-    vkCmdSetScissor(cb, 0, 1, &cursor_cell);
+    cb.setScissor(0, 1, &cursor_cell);
     run(Pass::Glyphs, cursor_glyph);
   }
-  vkCmdEndRendering(cb);
+  cb.endRendering();
   image.release(cb);
   commands.keep(target->image);
   commands.keep(atlas_);

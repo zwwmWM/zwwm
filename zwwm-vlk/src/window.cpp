@@ -85,8 +85,8 @@ bool Window::resize(std::uint32_t width, std::uint32_t height) {
   if (width == width_ && height == height_ && target_ != nullptr) return true;
   release_buffers();
   std::string error;
-  target_ = Image::create(device_, width, height, VK_FORMAT_B8G8R8A8_UNORM,
-                          VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, &error);
+  target_ = Image::create(device_, width, height, vk::Format::eB8G8R8A8Unorm,
+                          vk::ImageUsageFlagBits::eColorAttachment, &error);
   if (target_ == nullptr) return fail("could not create the nested render target: " + error);
   if (!create_buffers(width, height)) return false;
   width_ = width;

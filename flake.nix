@@ -41,6 +41,9 @@
         zwwm-vlk = final.callPackage ./nix/zwwm-vlk.nix {
           stdenv = final.clangStdenv;
         };
+        zwwm-renderer = final.callPackage ./nix/zwwm-renderer.nix {
+          stdenv = final.clangStdenv;
+        };
         zterm = final.callPackage ./nix/zterm.nix {
           stdenv = final.clangStdenv;
         };
@@ -56,7 +59,7 @@
         let
           pkgs = nixpkgs.legacyPackages.${system}.extend self.overlays.default;
         in {
-          inherit (pkgs) zwayland zwayland-scanner zwwm-protocols zwwm-vlk zterm libzterm zw-lang;
+          inherit (pkgs) zwayland zwayland-scanner zwwm-protocols zwwm-vlk zwwm-renderer zterm libzterm zw-lang;
           vw = vwFor system;
           default = mkZwwm pkgs { };
           zwwm = mkZwwm pkgs { };
@@ -76,6 +79,9 @@
 
       nixosModules.default = import ./nix/module.nix { inherit self; };
       nixosModules.zwwm = self.nixosModules.default;
+
+      homeModules.default = import ./nix/home-module.nix { inherit self; };
+      homeModules.zwwm = self.homeModules.default;
 
       devShells = forAllSystems (system:
         let

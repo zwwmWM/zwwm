@@ -1,6 +1,5 @@
 #include "zwwm/nested_backend.hpp"
 #include "backend/scene.hpp"
-#include "zwwm/layout/master_stack.hpp"
 #include "zwwm/renderer/vulkan.hpp"
 #include "zwwm/runtime_config.hpp"
 #include "zwwm-vlk/device.hpp"
@@ -38,67 +37,6 @@ namespace protocol = zwayland::generated;
 namespace client_core = zwayland::client::core;
 
 constexpr std::string_view kNestedConnector = "nested-1";
-
-struct NestedBackend::Window {
-  std::uint64_t id = 0;
-  std::uint64_t root_id = 0;
-  std::int32_t width = 0;
-  std::int32_t height = 0;
-  std::int32_t buffer_width = 0;
-  std::int32_t buffer_height = 0;
-  float source_left = 0.0F, source_top = 0.0F, source_right = 1.0F, source_bottom = 1.0F;
-  std::int32_t x = 0;
-  std::int32_t y = 0;
-  std::int32_t geometry_x = 0;
-  std::int32_t geometry_y = 0;
-  std::int32_t geometry_width = 0;
-  std::int32_t geometry_height = 0;
-  std::int32_t assigned_tile_x = 0, assigned_tile_y = 0, assigned_tile_width = 0, assigned_tile_height = 0;
-  std::int32_t assigned_content_x = 0, assigned_content_y = 0, assigned_content_width = 0, assigned_content_height = 0;
-  bool toplevel = false;
-  bool popup = false;
-  bool fullscreen = false;
-  bool focused = false;
-  bool opaque = false;
-  bool content_ready = false;
-  bool suppress_geometry_animation = false;
-  bool track_geometry_animation = false;
-  bool scale_close_reflow = true;
-  bool camera_motion = false;
-  bool restore_scene = false;
-  double camera_scale = 1.0;
-  std::int32_t camera_center_x = 0, camera_center_y = 0;
-  double camera_offset_x = 0.0, camera_offset_y = 0.0;
-  std::int64_t camera_world_x = 0, camera_world_y = 0;
-  bool canvas_camera = false;
-  std::uint32_t stack_index = 0;
-  std::uint64_t scene_order = 0;
-  std::uint32_t scene_rank = 2;
-  std::int32_t layer_priority = 0;
-  std::uint64_t root_order = 0, tree_order = 0;
-  float compositor_opacity = 1.0F;
-  std::uint32_t background_blur_radius = 0;
-  float background_blur_ignore_alpha = 0.0F;
-  bool glass = false;
-  bool layer_surface = false;
-  std::int32_t damage_x = 0;
-  std::int32_t damage_y = 0;
-  std::int32_t damage_width = 0;
-  std::int32_t damage_height = 0;
-  std::uint32_t format = 0;
-  bool damaged = true;
-  bool removed = false;
-  bool tag_outgoing = false;
-  std::string window_shader;
-  std::string border_shader;
-  std::optional<renderer::ImageDescription> image_description;
-  std::vector<std::uint32_t> pixels;
-  renderer::TextureRef texture;
-  renderer::TextureRef upload_texture;
-  std::uint32_t overview_tag = 0;
-  std::uint64_t buffer_generation = 0;
-  bool dmabuf_texture = false;
-};
 
 class renderer_holder {
  public:
@@ -170,34 +108,32 @@ struct EmbeddedCursor {
 
 std::unordered_map<const NestedBackend*, EmbeddedCursor> embedded_cursors;
 
-using backend_scene::animated_content;
-using backend_scene::animated_decoration_scale;
-using backend_scene::assigned_tile;
-using backend_scene::source_uv;
-using backend_scene::window_geometry;
+using backend_scene::Surface;
+using backend_scene::transform_frame;
+
+struct WindowGeometry { int x; int y; int width; int height; };
+
+WindowGeometry window_geometry(const Surface& surface) {
+  const int left = std::clamp(surface.window_geometry_x, 0, surface.logical_width);
+  const int top = std::clamp(surface.window_geometry_y, 0, surface.logical_height);
+  const int right = static_cast<int>(std::clamp<std::int64_t>(
+      static_cast<std::int64_t>(surface.window_geometry_x) + surface.window_geometry_width, left, surface.logical_width));
+  const int bottom = static_cast<int>(std::clamp<std::int64_t>(
+      static_cast<std::int64_t>(surface.window_geometry_y) + surface.window_geometry_height, top, surface.logical_height));
+  if (right == left || bottom == top) return {0, 0, surface.logical_width, surface.logical_height};
+  return {left, top, right - left, bottom - top};
+}
+
+renderer::Rect overlap(renderer::Rect a, renderer::Rect b) {
+  const auto left = std::max(a.origin.x, b.origin.x), top = std::max(a.origin.y, b.origin.y);
+  const auto right = std::min(static_cast<std::int64_t>(a.origin.x) + a.size.width, static_cast<std::int64_t>(b.origin.x) + b.size.width);
+  const auto bottom = std::min(static_cast<std::int64_t>(a.origin.y) + a.size.height, static_cast<std::int64_t>(b.origin.y) + b.size.height);
+  return {{left, top}, {static_cast<unsigned>(std::max<std::int64_t>(0, right - left)), static_cast<unsigned>(std::max<std::int64_t>(0, bottom - top))}};
+}
 
 std::uint64_t monotonic_ms() {
   return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
       std::chrono::steady_clock::now().time_since_epoch()).count());
-}
-
-void transform_frame(renderer::FramePlan& frame, const OutputConfig& output, renderer::Size physical) {
-  const auto scale = output.scale_per_mille / 1000.0F;
-  for (auto& draw : frame.draws) {
-    backend_scene::transform_geometry(draw, output, physical);
-    draw.bounds = output.physical_bounds(draw.bounds, physical);
-    if (!draw.toplevel_bounds.empty()) draw.toplevel_bounds = output.physical_bounds(draw.toplevel_bounds, physical);
-    if (draw.clip_bounds) draw.clip_bounds = output.physical_bounds(*draw.clip_bounds, physical);
-    if (draw.texture_bounds) draw.texture_bounds = output.physical_bounds(*draw.texture_bounds, physical);
-    draw.corner_radius *= scale;
-    draw.texture_corner_radius *= scale;
-    draw.border_width *= scale;
-    draw.clip_radius *= scale;
-    draw.background_blur_radius *= scale;
-    draw.glass_refraction *= scale;
-    draw.glass_dispersion *= scale;
-    draw.texture_transform = static_cast<std::uint32_t>(output.transform);
-  }
 }
 
 bool inside_rounded_rect(int x, int y, int left, int top, int width, int height, int radius) {
@@ -265,7 +201,7 @@ int create_anonymous_file() {
 
 NestedBackend::NestedBackend(zwayland::server::EventLoop* event_loop,
                              std::shared_ptr<const RuntimeConfig> config)
-    : event_loop_(event_loop), config_(std::move(config)), animations_(config_ == nullptr ? AnimationConfig{} : config_->animations) {
+    : event_loop_(event_loop), config_(std::move(config)), scene_(std::make_unique<backend_scene::Scene>(config_ == nullptr ? AnimationConfig{} : config_->animations)) {
   if (config_ == nullptr) throw std::invalid_argument("runtime configuration is required");
   const auto& output_config = config_->output_for(kNestedConnector);
   if (!output_config.mode.preferred) {
@@ -352,8 +288,8 @@ void NestedBackend::set_config(std::shared_ptr<const RuntimeConfig> config) {
   logical_width_ = logical.width;
   logical_height_ = logical.height;
   if (input_target_ != nullptr) input_target_->set_output_size(physical_width_, physical_height_);
-  animations_.set_config(config_->animations, monotonic_us());
-  for (auto& window : windows_) window.damaged = true;
+  scene_->animations.set_config(config_->animations, monotonic_us());
+  scene_->damage_all();
   repaint_pending_ = true;
   if (renderer_ != nullptr) repaint_gpu(); else repaint();
 }
@@ -480,106 +416,38 @@ bool NestedBackend::capture_output(OutputCapture& capture, bool overlay_cursor) 
   return true;
 }
 
-void NestedBackend::store_capture_window(const ShmBufferView& buffer) {
-  const auto requested = capture_requests_.find(buffer.root_surface_id);
-  if (requested == capture_requests_.end() || monotonic_ms() - requested->second > 5000U) return;
-  if ((buffer.pixels == nullptr && buffer.dmabuf == nullptr) || buffer.width <= 0 || buffer.height <= 0) return;
-  auto entry = std::find_if(capture_windows_.begin(), capture_windows_.end(),
-                            [&](const Window& item) { return item.id == buffer.surface_id; });
-  if (entry == capture_windows_.end()) entry = capture_windows_.insert(capture_windows_.end(), Window{});
-  auto& window = *entry;
-  window.id = buffer.surface_id;
-  window.root_id = buffer.root_surface_id;
-  window.toplevel = buffer.toplevel;
-  window.popup = buffer.popup;
-  window.x = buffer.x;
-  window.y = buffer.y;
-  window.width = buffer.logical_width;
-  window.height = buffer.logical_height;
-  window.buffer_width = buffer.width;
-  window.buffer_height = buffer.height;
-  window.source_left = buffer.source_left; window.source_top = buffer.source_top;
-  window.source_right = buffer.source_right; window.source_bottom = buffer.source_bottom;
-  window.opaque = buffer.opaque;
-  window.content_ready = true;
-  window.removed = false;
-  if (buffer.dmabuf != nullptr) {
-    if (renderer_ != nullptr && (window.texture == nullptr || !window.dmabuf_texture || window.buffer_generation != buffer.buffer_generation))
-      window.texture = renderer_->renderer.import_dmabuf(*buffer.dmabuf);
-    window.dmabuf_texture = true;
-    window.pixels.clear();
-  } else {
-    window.pixels.resize(static_cast<std::size_t>(buffer.width) * buffer.height);
-    for (int y = 0; y < buffer.height; ++y) {
-      auto* row = window.pixels.data() + static_cast<std::size_t>(y) * buffer.width;
-      std::memcpy(row, buffer.pixels + static_cast<std::size_t>(y) * buffer.stride,
-                  static_cast<std::size_t>(buffer.width) * sizeof(std::uint32_t));
-      if (buffer.format == protocol::WL_SHM_FORMAT_XRGB8888)
-        for (int x = 0; x < buffer.width; ++x) row[x] |= 0xff000000U;
-    }
-    if (renderer_ != nullptr)
-      window.texture = renderer_->renderer.upload(window.dmabuf_texture ? nullptr : window.texture, window.pixels.data(),
-                                                  static_cast<std::uint32_t>(buffer.width),
-                                                  static_cast<std::uint32_t>(buffer.height),
-                                                  static_cast<std::uint32_t>(buffer.width));
-    window.dmabuf_texture = false;
-  }
-  window.buffer_generation = buffer.buffer_generation;
-  if (capture_windows_.size() > 64) capture_windows_.erase(capture_windows_.begin());
-  // Frames pace both the hidden window's frame callbacks and the portal's captures.
-  repaint();
-}
-
 bool NestedBackend::capture_toplevel(std::uint64_t id, OutputCapture& capture, bool overlay_cursor) {
   capture_requests_[id] = monotonic_ms();
   if (capture.target.dmabuf != nullptr) return false;
-  const auto is_root = [id](const Window& window) {
-    return window.id == id && window.root_id == id && window.toplevel && !window.removed &&
-           window.content_ready && window.width > 0 && window.height > 0;
-  };
-  const std::vector<Window>* source = &windows_;
-  auto root = std::find_if(windows_.begin(), windows_.end(), is_root);
+  const auto* source = &scene_->surfaces;
+  const auto* captured_window = backend_scene::captured_root(*source, id);
   // Fall back to a window on a hidden tag; the cursor is not over it.
-  if (root == windows_.end()) {
-    root = std::find_if(capture_windows_.begin(), capture_windows_.end(), is_root);
-    if (root == capture_windows_.end()) { repaint(); return false; }
+  if (captured_window == nullptr) {
     source = &capture_windows_;
+    captured_window = backend_scene::captured_root(*source, id);
+    if (captured_window == nullptr) { repaint(); return false; }
     overlay_cursor = false;
   }
-  capture.width = static_cast<std::uint32_t>(root->width);
-  capture.height = static_cast<std::uint32_t>(root->height);
+  const auto& root = *captured_window;
+  capture.width = static_cast<std::uint32_t>(root.logical_width);
+  capture.height = static_cast<std::uint32_t>(root.logical_height);
   if (capture.probe) return true;
   bool captured = false;
-  if (renderer_ != nullptr && root->texture != nullptr) {
-    renderer::FramePlan frame;
-    for (const auto& window : *source) {
-      if (window.root_id != id || window.removed || window.popup || window.texture == nullptr ||
-          window.width <= 0 || window.height <= 0) continue;
-      renderer::DrawCall draw{window.id,
-          {{window.x - root->x, window.y - root->y},
-           {static_cast<std::uint32_t>(window.width), static_cast<std::uint32_t>(window.height)}},
-          1.0F, {1.0F, 1.0F, 1.0F, 1.0F}, window.texture, 0.0F, 0.0F,
-          {window.source_left, window.source_top, window.source_right, window.source_bottom}};
-      draw.opaque = window.opaque;
-      frame.draws.push_back(draw);
-    }
-    captured = !frame.draws.empty() && renderer_->renderer.render_pixels(
-        frame, {capture.width, capture.height}, &capture.pixels);
-  } else if (!root->pixels.empty() && root->buffer_width > 0 && root->buffer_height > 0) {
+  if (renderer_ != nullptr && root.texture != nullptr) {
+    const auto frame = backend_scene::captured_contents(*source, root);
+    captured = !frame.draws.empty() &&
+               renderer_->renderer.render_pixels(frame, {capture.width, capture.height}, &capture.pixels);
+  } else if (!root.copy.empty() && root.width > 0 && root.height > 0) {
     capture.pixels.resize(static_cast<std::size_t>(capture.width) * capture.height);
-    const int source_x = std::clamp(static_cast<int>(std::floor(root->source_left * root->buffer_width)), 0,
-                                    root->buffer_width - 1);
-    const int source_y = std::clamp(static_cast<int>(std::floor(root->source_top * root->buffer_height)), 0,
-                                    root->buffer_height - 1);
-    const int source_width = std::max(1, static_cast<int>(std::ceil(
-        (root->source_right - root->source_left) * root->buffer_width)));
-    const int source_height = std::max(1, static_cast<int>(std::ceil(
-        (root->source_bottom - root->source_top) * root->buffer_height)));
+    const int source_x = std::clamp(static_cast<int>(std::floor(root.source_left * root.width)), 0, root.width - 1);
+    const int source_y = std::clamp(static_cast<int>(std::floor(root.source_top * root.height)), 0, root.height - 1);
+    const int source_width = std::max(1, static_cast<int>(std::ceil((root.source_right - root.source_left) * root.width)));
+    const int source_height = std::max(1, static_cast<int>(std::ceil((root.source_bottom - root.source_top) * root.height)));
     for (std::uint32_t y = 0; y < capture.height; ++y) for (std::uint32_t x = 0; x < capture.width; ++x) {
-      const int sx = std::min(root->buffer_width - 1, source_x + static_cast<int>(x * source_width / capture.width));
-      const int sy = std::min(root->buffer_height - 1, source_y + static_cast<int>(y * source_height / capture.height));
+      const int sx = std::min(root.width - 1, source_x + static_cast<int>(x * source_width / capture.width));
+      const int sy = std::min(root.height - 1, source_y + static_cast<int>(y * source_height / capture.height));
       capture.pixels[static_cast<std::size_t>(y) * capture.width + x] =
-          root->pixels[static_cast<std::size_t>(sy) * root->buffer_width + sx] | 0xff000000U;
+          root.copy[static_cast<std::size_t>(sy) * root.width + sx] | 0xff000000U;
     }
     captured = true;
   }
@@ -588,12 +456,12 @@ bool NestedBackend::capture_toplevel(std::uint64_t id, OutputCapture& capture, b
   if (overlay_cursor) {
     const auto found = embedded_cursors.find(this);
     if (found != embedded_cursors.end() && found->second.visible && !found->second.pixels.empty() &&
-        root->assigned_content_width > 0 && root->assigned_content_height > 0) {
+        root.assigned_content_width > 0 && root.assigned_content_height > 0) {
       const auto& cursor = found->second;
-      const double scale_x = static_cast<double>(root->width) / root->assigned_content_width;
-      const double scale_y = static_cast<double>(root->height) / root->assigned_content_height;
-      const int left = static_cast<int>(std::lround((cursor.x - root->assigned_content_x) * scale_x)) - cursor.hotspot_x;
-      const int top = static_cast<int>(std::lround((cursor.y - root->assigned_content_y) * scale_y)) - cursor.hotspot_y;
+      const double scale_x = static_cast<double>(root.logical_width) / root.assigned_content_width;
+      const double scale_y = static_cast<double>(root.logical_height) / root.assigned_content_height;
+      const int left = static_cast<int>(std::lround((cursor.x - root.assigned_content_x) * scale_x)) - cursor.hotspot_x;
+      const int top = static_cast<int>(std::lround((cursor.y - root.assigned_content_y) * scale_y)) - cursor.hotspot_y;
       for (int y = 0; y < cursor.height; ++y) for (int x = 0; x < cursor.width; ++x) {
         const int dx = left + x, dy = top + y;
         if (dx < 0 || dy < 0 || dx >= static_cast<int>(capture.width) || dy >= static_cast<int>(capture.height)) continue;
@@ -614,170 +482,97 @@ void NestedBackend::publish_dmabuf_importer() {
   dmabuf_target_->set_dmabuf_feedback(std::move(formats), renderer_->renderer.device()->render_node());
 }
 
+void NestedBackend::store_capture_window(const ShmBufferView& buffer) {
+  const auto requested = capture_requests_.find(buffer.root_surface_id);
+  if (requested == capture_requests_.end() || monotonic_ms() - requested->second > 5000U) return;
+  if ((buffer.pixels == nullptr && buffer.dmabuf == nullptr) || buffer.width <= 0 || buffer.height <= 0) return;
+  const auto entry = std::ranges::find(capture_windows_, buffer.surface_id, &Surface::surface_id);
+  (entry == capture_windows_.end() ? capture_windows_.emplace_back() : *entry)
+      .store_hidden(buffer, renderer_ == nullptr ? nullptr : &renderer_->renderer);
+  if (capture_windows_.size() > 64) capture_windows_.erase(capture_windows_.begin());
+  // Frames pace both the hidden window's frame callbacks and the portal's captures.
+  repaint();
+}
+
+void NestedBackend::redraw() {
+  repaint_pending_ = true;
+  if (renderer_ != nullptr) repaint_gpu(); else repaint();
+}
+
 void NestedBackend::present(const ShmBufferView& buffer) {
   if (buffer.capture_only) {
     store_capture_window(buffer);
     return;
   }
-  if (buffer.pixels != nullptr || buffer.dmabuf != nullptr)
-    std::erase_if(capture_windows_, [&](const Window& item) { return item.id == buffer.surface_id; });
+  auto& scene = *scene_;
+  const bool content = buffer.pixels != nullptr || buffer.dmabuf != nullptr;
+  if (content) std::erase_if(capture_windows_, [&](const Surface& item) { return item.surface_id == buffer.surface_id; });
   if (buffer.overview_changed) {
-    overview_ = buffer.overview;
-    overview_first_tag_ = buffer.overview_first_tag;
-    overview_active_tag_ = buffer.overview_active_tag;
-    overview_progress_ = buffer.overview_progress;
-    overview_scroll_ = buffer.overview_scroll;
+    scene.set_overview(buffer);
     overview_dirty_ = true;
     return;
   }
   if (buffer.scene_reset) {
-    animations_.remove(buffer.root_surface_id);
-    for (auto& window : windows_) {
-      if (window.root_id == buffer.root_surface_id || window.id == buffer.root_surface_id) {
-        window.removed = true;
-        window.damaged = true;
-      }
-    }
+    scene.reset(buffer.root_surface_id);
     repaint_pending_ = true;
-    if (!camera_frame_preparing_) {
-      if (renderer_ != nullptr) repaint_gpu(); else repaint();
-    }
+    if (!scene.camera_frame_preparing) redraw();
     return;
   }
   if (buffer.camera_frame) {
-    camera_frame_preparing_ = !buffer.camera_frame_ready;
-    if (buffer.camera_frame_ready) {
-      repaint_pending_ = true;
-      if (renderer_ != nullptr) repaint_gpu(); else repaint();
-    }
+    scene.camera_frame_preparing = !buffer.camera_frame_ready;
+    if (buffer.camera_frame_ready) redraw();
     return;
   }
   if (buffer.tag_transition) {
     if (buffer.tag_transition_ready) {
-      tag_transition_preparing_ = false;
-      animations_.start_tag_transition(buffer.tag_transition_direction, monotonic_us());
-      repaint_pending_ = true;
-      if (renderer_ != nullptr) repaint_gpu(); else repaint();
-      return;
+      scene.finish_tag_transition(buffer.tag_transition_direction, monotonic_us());
+      redraw();
+    } else {
+      scene.begin_tag_transition();
+      scene.damage_all();
     }
-    for (auto& window : windows_) {
-      const auto root = std::find_if(windows_.begin(), windows_.end(), [&window](const Window& item) { return item.id == window.root_id; });
-      if (root != windows_.end() && root->toplevel) {
-        window.tag_outgoing = true;
-      }
-      window.damaged = true;
-    }
-    tag_transition_preparing_ = true;
     return;
   }
-  const auto it = std::find_if(windows_.begin(), windows_.end(), [&buffer](const Window& window) {
-    return window.id == buffer.surface_id;
-  });
-  const bool is_new = it == windows_.end();
-  if (buffer.pixels == nullptr && buffer.dmabuf == nullptr) {
-    if (!is_new && it->removed) return;
+
+  auto* surface = scene.find(buffer.surface_id);
+  if (!content) {
+    if (surface != nullptr && surface->removed) return;
+    // Copies client buffers, so the window can close after its client is gone.
+    const auto retire = [&] {
+      for (auto& item : scene.surfaces) if (item.root_surface_id == buffer.surface_id) {
+        if (renderer_ != nullptr && item.texture != nullptr && item.upload_texture == nullptr) {
+          item.upload_texture = renderer_->renderer.snapshot(item.texture);
+          if (item.upload_texture != nullptr) item.texture = item.upload_texture;
+        }
+        item.removed = true;
+      }
+    };
     if (buffer.toplevel && buffer.assigned_content_width > 0 && buffer.assigned_content_height > 0) {
-      Window window = is_new ? Window{} : *it;
-      const bool retain_content = !is_new && (window.texture != nullptr || !window.pixels.empty());
-      const bool closing = retain_content && buffer.unmapped;
-      window.id = buffer.surface_id;
-      window.root_id = buffer.root_surface_id;
-      window.assigned_tile_x = buffer.assigned_tile_x; window.assigned_tile_y = buffer.assigned_tile_y;
-      window.assigned_tile_width = buffer.assigned_tile_width; window.assigned_tile_height = buffer.assigned_tile_height;
-      window.assigned_content_x = buffer.assigned_content_x; window.assigned_content_y = buffer.assigned_content_y;
-      window.assigned_content_width = buffer.assigned_content_width; window.assigned_content_height = buffer.assigned_content_height;
-      if (!retain_content) {
-        window.width = buffer.assigned_content_width;
-        window.height = buffer.assigned_content_height;
+      const bool retain_content = surface != nullptr && (surface->texture != nullptr || !surface->copy.empty());
+      auto& updated = surface != nullptr ? *surface : scene.surfaces.emplace_back();
+      updated.place(buffer, retain_content);
+      if (retain_content && buffer.unmapped) {
+        updated.removed = true;
+        retire();
+        for (auto& item : scene.surfaces) if (item.root_surface_id == buffer.surface_id) item.content_ready = true;
       }
-      window.x = buffer.x;
-      window.y = buffer.y;
-      window.toplevel = true;
-      window.overview_tag = buffer.overview_tag;
-      window.removed = false; window.tag_outgoing = false;
-       window.suppress_geometry_animation = buffer.suppress_geometry_animation;
-       window.track_geometry_animation = buffer.track_geometry_animation;
-       window.scale_close_reflow = buffer.scale_close_reflow;
-        window.camera_motion = buffer.camera_motion;
-        window.restore_scene = buffer.restore_scene;
-       window.camera_scale = buffer.camera_scale;
-       window.camera_center_x = buffer.camera_center_x;
-       window.camera_center_y = buffer.camera_center_y;
-       window.camera_offset_x = buffer.camera_offset_x;
-       window.camera_offset_y = buffer.camera_offset_y;
-       window.camera_world_x = buffer.camera_world_x;
-       window.camera_world_y = buffer.camera_world_y;
-       window.canvas_camera = buffer.canvas_camera;
-         window.focused = buffer.focused;
-         window.fullscreen = buffer.fullscreen;
-         window.compositor_opacity = buffer.compositor_opacity;
-        window.window_shader = buffer.window_shader;
-        window.border_shader = buffer.border_shader;
-       if (!retain_content) {
-         window.geometry_x = buffer.window_geometry_x;
-         window.geometry_y = buffer.window_geometry_y;
-         window.geometry_width = buffer.window_geometry_width;
-         window.geometry_height = buffer.window_geometry_height;
-       }
-       window.stack_index = buffer.stack_index;
-       window.scene_order = buffer.scene_order;
-       window.background_blur_radius = buffer.background_blur_radius;
-       window.glass = buffer.glass;
-       if (!retain_content) window.content_ready = buffer.content_ready;
-       window.removed = closing;
-       if (!retain_content) {
-         window.texture.reset();
-         window.pixels.clear();
-      }
-      window.damaged = true;
-      if (is_new) windows_.push_back(std::move(window)); else *it = std::move(window);
-      if (closing) {
-        for (auto& item : windows_) if (item.root_id == buffer.surface_id) {
-          if (renderer_ != nullptr && item.texture != nullptr && item.upload_texture == nullptr) {
-            item.upload_texture = renderer_->renderer.snapshot(item.texture);
-            if (item.upload_texture != nullptr) {
-              item.texture = item.upload_texture;
-              item.dmabuf_texture = false;
-            }
-          }
-          item.content_ready = true;
-          item.removed = true;
-        }
-      }
-      for (auto& item : windows_) item.damaged = true;
-      if (!tag_transition_preparing_ && !camera_frame_preparing_) {
-        repaint_pending_ = true;
-        if (renderer_ != nullptr) repaint_gpu(); else repaint();
-      }
+      scene.damage_all();
+      if (!scene.preparing()) redraw();
       return;
     }
-    if (it != windows_.end()) {
-      const auto retained_root = std::find_if(windows_.begin(), windows_.end(),
-                                              [&](const Window& window) { return window.id == it->root_id; });
-      if (it->tag_outgoing || (retained_root != windows_.end() && retained_root->removed)) {
-        for (auto& window : windows_) if (window.root_id == it->root_id) window.damaged = true;
-      } else if (it->toplevel && config_->animations.enabled && config_->animations.close) {
-        for (auto& window : windows_) if (window.root_id == it->id) {
-          if (renderer_ != nullptr && window.texture != nullptr && window.upload_texture == nullptr) {
-            window.upload_texture = renderer_->renderer.snapshot(window.texture);
-            if (window.upload_texture != nullptr) {
-              window.texture = window.upload_texture;
-              window.dmabuf_texture = false;
-            }
-          }
-          window.removed = true;
-        }
-      } else {
-        windows_.erase(it);
-      }
-      for (auto& window : windows_) window.damaged = true;
-      repaint_pending_ = true;
-      if (!camera_frame_preparing_) {
-        if (renderer_ != nullptr) repaint_gpu(); else repaint();
-      }
+    if (surface == nullptr) return;
+    const auto* retained_root = scene.find(surface->root_surface_id);
+    // A window that is sliding or fading out stays whole until it is gone.
+    if (!surface->tag_outgoing && (retained_root == nullptr || !retained_root->removed)) {
+      if (surface->toplevel && config_->animations.enabled && config_->animations.close) retire();
+      else scene.surfaces.erase(scene.surfaces.begin() + (surface - scene.surfaces.data()));
     }
+    scene.damage_all();
+    repaint_pending_ = true;
+    if (!scene.camera_frame_preparing) redraw();
     return;
   }
+
   const bool shm = buffer.pixels != nullptr;
   const bool supported_format = !shm || buffer.format == protocol::WL_SHM_FORMAT_ARGB8888 ||
                                 buffer.format == protocol::WL_SHM_FORMAT_XRGB8888;
@@ -786,325 +581,65 @@ void NestedBackend::present(const ShmBufferView& buffer) {
                buffer.stride < buffer.width * 4))) {
     return;
   }
-  Window window = is_new ? Window{} : std::move(*it);
-  const bool resized = window.buffer_width != buffer.width || window.buffer_height != buffer.height;
+  const bool moved = surface == nullptr || surface->x != buffer.x || surface->y != buffer.y ||
+                     surface->window_geometry_x != buffer.window_geometry_x ||
+                     surface->window_geometry_y != buffer.window_geometry_y ||
+                     surface->window_geometry_width != buffer.window_geometry_width ||
+                     surface->window_geometry_height != buffer.window_geometry_height;
+  auto& window = surface != nullptr ? *surface : scene.surfaces.emplace_back();
+  const bool resized = window.width != buffer.width || window.height != buffer.height;
   const bool allocate_texture = resized || window.upload_texture == nullptr;
-  const bool full_upload = resized || window.pixels.empty() || window.buffer_generation != buffer.buffer_generation ||
-      window.dmabuf_texture || (renderer_ != nullptr && allocate_texture);
-  const bool moved = !is_new && (window.x != buffer.x || window.y != buffer.y ||
-                                 window.geometry_x != buffer.window_geometry_x || window.geometry_y != buffer.window_geometry_y ||
-                                 window.geometry_width != buffer.window_geometry_width || window.geometry_height != buffer.window_geometry_height);
-  window.id = buffer.surface_id;
-  window.root_id = buffer.root_surface_id;
-  window.assigned_tile_x = buffer.assigned_tile_x; window.assigned_tile_y = buffer.assigned_tile_y;
-  window.assigned_tile_width = buffer.assigned_tile_width; window.assigned_tile_height = buffer.assigned_tile_height;
-  window.assigned_content_x = buffer.assigned_content_x; window.assigned_content_y = buffer.assigned_content_y;
-  window.assigned_content_width = buffer.assigned_content_width; window.assigned_content_height = buffer.assigned_content_height;
-  window.width = buffer.logical_width;
-  window.height = buffer.logical_height;
-  window.buffer_width = buffer.width;
-  window.buffer_height = buffer.height;
-  window.source_left = buffer.source_left; window.source_top = buffer.source_top;
-  window.source_right = buffer.source_right; window.source_bottom = buffer.source_bottom;
-  window.x = buffer.x;
-  window.y = buffer.y;
-  window.geometry_x = buffer.window_geometry_x;
-  window.geometry_y = buffer.window_geometry_y;
-  window.geometry_width = buffer.window_geometry_width;
-  window.geometry_height = buffer.window_geometry_height;
-  window.toplevel = buffer.toplevel;
-  window.overview_tag = buffer.overview_tag;
-  window.popup = buffer.popup;
-  window.fullscreen = buffer.fullscreen;
-  window.suppress_geometry_animation = buffer.suppress_geometry_animation;
-  window.track_geometry_animation = buffer.track_geometry_animation;
-  window.scale_close_reflow = buffer.scale_close_reflow;
-  window.camera_motion = buffer.camera_motion;
-  window.restore_scene = buffer.restore_scene;
-  window.camera_scale = buffer.camera_scale;
-  window.camera_center_x = buffer.camera_center_x;
-  window.camera_center_y = buffer.camera_center_y;
-  window.camera_offset_x = buffer.camera_offset_x;
-  window.camera_offset_y = buffer.camera_offset_y;
-  window.camera_world_x = buffer.camera_world_x;
-  window.camera_world_y = buffer.camera_world_y;
-  window.canvas_camera = buffer.canvas_camera;
-  window.focused = buffer.focused;
-  window.window_shader = buffer.window_shader;
-  window.border_shader = buffer.border_shader;
-  window.image_description = buffer.image_description;
-  window.opaque = buffer.opaque;
-  window.content_ready = buffer.content_ready;
-  window.removed = false; window.tag_outgoing = false;
-  window.stack_index = buffer.stack_index;
-  window.scene_order = buffer.scene_order;
-  window.scene_rank = buffer.scene_rank; window.layer_priority = buffer.layer_priority;
-  window.root_order = buffer.root_order; window.tree_order = buffer.tree_order;
-  window.compositor_opacity = buffer.compositor_opacity;
-  window.background_blur_radius = buffer.background_blur_radius;
-  window.background_blur_ignore_alpha = buffer.background_blur_ignore_alpha;
-  window.glass = buffer.glass;
-  window.layer_surface = buffer.layer_surface;
-  window.format = buffer.format;
-  if (resized || window.pixels.empty()) window.pixels.resize(static_cast<std::size_t>(buffer.width) * buffer.height);
-  const int left = std::clamp(full_upload ? 0 : buffer.damage_x, 0, buffer.width);
-  const int top = std::clamp(full_upload ? 0 : buffer.damage_y, 0, buffer.height);
-  const int right = std::clamp(full_upload ? buffer.width : buffer.damage_x + buffer.damage_width, left, buffer.width);
-  const int bottom = std::clamp(full_upload ? buffer.height : buffer.damage_y + buffer.damage_height, top, buffer.height);
-  window.damage_x = left;
-  window.damage_y = top;
-  window.damage_width = right - left;
-  window.damage_height = bottom - top;
+  const bool imported = window.texture != nullptr && window.texture != window.upload_texture;
+  const bool full_upload = resized || window.copy.empty() || window.generation != buffer.buffer_generation || imported ||
+      (renderer_ != nullptr && allocate_texture);
+  window.describe(buffer);
+  const auto damage = window.copy_pixels(buffer, full_upload);
+  window.damage_x = damage.origin.x;
+  window.damage_y = damage.origin.y;
+  window.damage_width = static_cast<std::int32_t>(damage.size.width);
+  window.damage_height = static_cast<std::int32_t>(damage.size.height);
   window.damaged = true;
-  for (int y = top; buffer.pixels != nullptr && y < bottom; ++y) {
-    std::memcpy(window.pixels.data() + static_cast<std::size_t>(y) * buffer.width + left,
-                buffer.pixels + static_cast<std::size_t>(y) * buffer.stride + left * sizeof(std::uint32_t),
-                static_cast<std::size_t>(right - left) * sizeof(std::uint32_t));
-    if (buffer.format == protocol::WL_SHM_FORMAT_XRGB8888) {
-      auto* row = window.pixels.data() + static_cast<std::size_t>(y) * buffer.width;
-      for (int x = left; x < right; ++x) row[x] |= 0xff000000U;
+  if (shm) {
+    window.generation = buffer.buffer_generation;
+    if (renderer_ != nullptr) {
+      if (allocate_texture || !damage.empty()) {
+        window.upload_texture = renderer_->renderer.upload(window.upload_texture, window.copy.data(),
+                                                           static_cast<std::uint32_t>(buffer.width),
+                                                           static_cast<std::uint32_t>(buffer.height),
+                                                           static_cast<std::uint32_t>(buffer.width),
+                                                           allocate_texture ? std::nullopt : std::optional<renderer::Rect>{damage});
+        if (window.upload_texture == nullptr)
+          std::fprintf(stderr, "zwwm: nested Vulkan: shm upload failed for surface %llu: %s\n",
+                       static_cast<unsigned long long>(buffer.surface_id), renderer_->renderer.last_error().c_str());
+      }
+      window.texture = window.upload_texture;
     }
-  }
-  if (buffer.pixels != nullptr) window.buffer_generation = buffer.buffer_generation;
-  if (renderer_ != nullptr && buffer.pixels != nullptr) {
-    window.dmabuf_texture = false;
-    window.buffer_generation = buffer.buffer_generation;
-    if (allocate_texture || (right > left && bottom > top)) {
-      const std::optional<renderer::Rect> damage = allocate_texture ? std::nullopt : std::optional<renderer::Rect>{
-          {{left, top}, {static_cast<std::uint32_t>(right - left), static_cast<std::uint32_t>(bottom - top)}}};
-      window.upload_texture = renderer_->renderer.upload(window.upload_texture, window.pixels.data(),
-                                                         static_cast<std::uint32_t>(buffer.width),
-                                                         static_cast<std::uint32_t>(buffer.height),
-                                                         static_cast<std::uint32_t>(buffer.width), damage);
-      if (window.upload_texture == nullptr)
-        std::fprintf(stderr, "zwwm: nested Vulkan: shm upload failed for surface %llu: %s\n",
-                     static_cast<unsigned long long>(buffer.surface_id), renderer_->renderer.last_error().c_str());
-    }
-    window.texture = window.upload_texture;
-  } else if (renderer_ != nullptr && buffer.dmabuf != nullptr &&
-             window.buffer_generation != buffer.buffer_generation) {
+  } else if (renderer_ != nullptr && window.generation != buffer.buffer_generation) {
     window.texture = renderer_->renderer.import_dmabuf(*buffer.dmabuf);
-    window.buffer_generation = buffer.buffer_generation;
-    window.dmabuf_texture = window.texture != nullptr;
+    window.generation = buffer.buffer_generation;
     if (window.texture == nullptr)
       std::fprintf(stderr, "zwwm: nested Vulkan: DMA-BUF import failed for surface %llu generation %llu: %s; skipping it\n",
                    static_cast<unsigned long long>(buffer.surface_id),
                    static_cast<unsigned long long>(buffer.buffer_generation),
                    renderer_->renderer.last_error().c_str());
   }
-  if (is_new) windows_.push_back(std::move(window)); else *it = std::move(window);
-  std::stable_sort(windows_.begin(), windows_.end(), [](const Window& left, const Window& right) {
-    return std::tie(left.scene_rank, left.layer_priority, left.root_order, left.tree_order) <
-           std::tie(right.scene_rank, right.layer_priority, right.root_order, right.tree_order);
-  });
-  if (moved || is_new) for (auto& item : windows_) item.damaged = true;
+  scene.sort();
+  if (moved) scene.damage_all();
   repaint_pending_ = true;
-  if (!tag_transition_preparing_ && !camera_frame_preparing_) {
-    if (renderer_ != nullptr) repaint_gpu(); else repaint();
-  }
+  if (!scene.preparing()) redraw();
 }
 
 void NestedBackend::repaint_gpu() {
-  if (camera_frame_preparing_ || tag_transition_preparing_) return;
+  if (scene_->preparing()) return;
   if (renderer_ == nullptr || vk_window_ == nullptr || frame_pending_) return;
   const std::uint64_t now = monotonic_us();
-  const auto tag = overview_ ? std::nullopt : animations_.tag_transition(now);
-  if (!tag) {
-    for (auto& window : windows_) {
-      if (!window.tag_outgoing) continue;
-      animations_.remove(window.root_id);
-      window.removed = true;
-    }
-  }
-  std::vector<AnimationTarget> animation_targets;
-  animation_targets.reserve(windows_.size());
-  for (const auto& window : windows_) {
-    const auto bounds = assigned_tile(window);
-    const renderer::Rect viewport{{0, 0}, {logical_width_, logical_height_}};
-    if (tag && window.toplevel && !backend_scene::intersects(bounds, viewport)) {
-      animations_.remove(window.id);
-      continue;
-    }
-    if (window.toplevel && !window.removed && window.content_ready && window.texture != nullptr)
-      animation_targets.push_back({window.id, bounds,
-                                     !window.suppress_geometry_animation,
-                                       !window.restore_scene && (!tag || window.tag_outgoing),
-                                       window.track_geometry_animation, window.camera_motion || window.restore_scene, window.scale_close_reflow});
-  }
-  animations_.update(animation_targets, now);
-  for (auto& window : windows_) {
-    window.track_geometry_animation = false;
-    window.camera_motion = false;
-    window.restore_scene = false;
-  }
-  for (auto it = windows_.begin(); it != windows_.end();) {
-    if (it->removed && !animations_.retains(it->root_id)) {
-      it = windows_.erase(it);
-    } else ++it;
-  }
-  std::vector<layout::Placement> placements;
-  std::unordered_map<std::uint64_t, renderer::FloatRect> precise_bounds;
-  for (const auto id : animations_.retained_ids()) {
-    const auto sample = animations_.sample(id, now);
-    if (sample) {
-      placements.push_back({id, sample->bounds});
-      precise_bounds.emplace(id, sample->precise);
-    }
-  }
-  renderer::FramePlan frame;
-  frame.draw_background = true;
-  frame.shader_time = static_cast<float>(now % 1000000000U) / 1000000.0F;
-  frame.overview_backdrop = overview_;
-  frame.overview_backdrop_opacity = static_cast<float>(overview_progress_);
-  frame.overview_backdrop_blur_radius = config_->overview_backdrop_blur_radius;
-  frame.overview_backdrop_blur_passes = config_->overview_backdrop_blur_passes;
-  if (overview_) backend_scene::overview_scenes(frame, {{0, 0}, {logical_width_, logical_height_}},
-      overview_scroll_, overview_active_tag_, overview_progress_, config_->background_shader, config_->overview_scene_radius,
-      config_->overview_stack_master, config_->overview_master_ratio / 100.0);
-  const auto apply_effect_parameters = [&](renderer::DrawCall& draw, std::string_view shader = {}) {
-    draw.background_blur_passes = static_cast<std::uint32_t>(std::clamp(
-        config_->shader_integer(shader, "blur_passes", 3), 1, 8));
-    draw.background_blur_brightness = std::clamp(
-        config_->shader_integer(shader, "blur_brightness", 100), 0, 200) / 100.0F;
-    draw.background_blur_contrast = std::clamp(
-        config_->shader_integer(shader, "blur_contrast", 100), 0, 200) / 100.0F;
-    draw.background_blur_saturation = std::clamp(
-        config_->shader_integer(shader, "blur_saturation", 100), 0, 200) / 100.0F;
-    draw.background_blur_noise = std::clamp(
-        config_->shader_integer(shader, "blur_noise", 0), 0, 100) / 100.0F;
-  };
-  // Tiled shadows go under all tiled windows.
-  std::optional<std::size_t> tiled_shadows_at;
-  std::vector<renderer::DrawCall> tiled_shadows;
-  for (const auto& window : windows_) {
-    auto placement = std::find_if(placements.begin(), placements.end(), [&window](const auto& item) { return item.id == window.root_id; });
-    const auto root = std::find_if(windows_.begin(), windows_.end(), [&window](const Window& item) { return item.id == window.root_id; });
-    if (root == windows_.end() || !root->content_ready || root->width <= 0 || root->height <= 0 || window.texture == nullptr) continue;
-    if (!root->toplevel) {
-      frame.draws.push_back({window.id,
-                             {{window.x, window.y},
-                              {static_cast<std::uint32_t>(window.width), static_cast<std::uint32_t>(window.height)}},
-                             window.compositor_opacity,
-                             {1.0F, 1.0F, 1.0F, 1.0F},
-                             window.texture,
-                             0.0F,
-                             0.0F,
-                             {window.source_left, window.source_top, window.source_right, window.source_bottom}});
-      frame.draws.back().opaque = window.opaque && window.compositor_opacity == 1.0F;
-      if (window.image_description)
-        frame.draws.back().color_transform = renderer::working_space_transform(*window.image_description, false);
-      frame.draws.back().background_blur_radius = static_cast<float>(window.background_blur_radius);
-      frame.draws.back().background_mask_texture = window.layer_surface;
-      frame.draws.back().background_mask_alpha_threshold = window.background_blur_ignore_alpha;
-      apply_effect_parameters(frame.draws.back());
-      if (overview_ && root->layer_surface) {
-        auto draw = std::move(frame.draws.back());
-        frame.draws.pop_back();
-        const renderer::Rect area{{0, 0}, {logical_width_, logical_height_}};
-        for (unsigned scene = 1; scene <= 9; ++scene) {
-          auto projected = backend_scene::overview_layer(draw, area, overview_scroll_, overview_active_tag_, overview_progress_, scene,
-              config_->overview_scene_radius, config_->overview_stack_master, config_->overview_master_ratio / 100.0);
-          if (backend_scene::overview_draw_visible(projected, area)) frame.draws.push_back(std::move(projected));
-        }
-      }
-      continue;
-    }
-    renderer::Rect tag_bounds;
-    if (placement != placements.end()) tag_bounds = placement->bounds;
-    else continue;
-    const auto precise_root = precise_bounds.find(window.root_id);
-    const renderer::FloatRect root_bounds = precise_root == precise_bounds.end() ? renderer::FloatRect(tag_bounds) : precise_root->second;
-    const auto tag_root = tag ? transform_tag_root(root_bounds, logical_width_, logical_height_, *tag, root->tag_outgoing)
-                               : TagRootSample{tag_bounds, root_bounds, 1.0F};
-    tag_bounds = tag_root.bounds;
-    const float decoration_scale = animated_decoration_scale(*root, tag_bounds);
-    const float border_width = config_->border_width() * decoration_scale;
-    const float inner_radius = config_->radius() * decoration_scale;
-    const float outer_radius = inner_radius + border_width;
-    const auto content = animated_content(*root, tag_bounds);
-    const auto animation = animations_.sample(window.root_id, now);
-    const int content_x = content.origin.x, content_y = content.origin.y;
-    const int content_w = static_cast<int>(content.size.width), content_h = static_cast<int>(content.size.height);
-    if (content_w <= 0 || content_h <= 0) continue;
-    const auto geometry = window.toplevel ? window_geometry(window) : window_geometry(*root);
-    const int goal_w = root->assigned_content_width > 0 ? root->assigned_content_width : geometry.width;
-    const int goal_h = root->assigned_content_height > 0 ? root->assigned_content_height : geometry.height;
-    const renderer::Rect root_texture_bounds{
-        content.origin,
-        {static_cast<std::uint32_t>(std::max<std::int64_t>(
-             1, static_cast<std::int64_t>(geometry.width) * content_w / goal_w)),
-         static_cast<std::uint32_t>(std::max<std::int64_t>(
-             1, static_cast<std::int64_t>(geometry.height) * content_h / goal_h))}};
-    const int relative_x = window.x - root->x;
-    const int relative_y = window.y - root->y;
-    renderer::Rect bounds = window.toplevel
-                                 ? tag_bounds
-                                 : renderer::Rect{{content_x + (relative_x - geometry.x) * content_w / goal_w,
-                                                   content_y + (relative_y - geometry.y) * content_h / goal_h},
-                                                  {static_cast<std::uint32_t>(std::max(1, window.width * content_w / goal_w)),
-                                                    static_cast<std::uint32_t>(std::max(1, window.height * content_h / goal_h))}};
-    const bool root_window = window.toplevel;
-    const float radius = root_window && !root->fullscreen ? outer_radius : 0.0F;
-    if (root_window && !root->fullscreen && !overview_) {
-      const std::uint32_t state = window.focused ? 1U : 0U;
-      if (auto shadow = backend_scene::shadow_draw(*config_, window.id, tag_bounds, outer_radius, decoration_scale,
-              (animation ? animation->opacity : 1.0F) * tag_root.opacity * window.compositor_opacity, state,
-              frame.shader_time)) {
-        backend_scene::camera_geometry(*shadow, *root, window, tag_bounds);
-        backend_scene::subpixel_geometry(*shadow, tag_bounds, tag_root.precise);
-        // Canvas windows overlap, so their shadows stay in stacking order.
-        if (root->layer_priority == 0 && !root->canvas_camera) {
-          if (!tiled_shadows_at) tiled_shadows_at = frame.draws.size();
-          tiled_shadows.push_back(std::move(*shadow));
-        } else {
-          frame.draws.push_back(std::move(*shadow));
-        }
-      }
-    }
-    frame.draws.push_back({window.id, bounds, (animation ? animation->opacity : 1.0F) * tag_root.opacity * window.compositor_opacity, {1.0F, 1.0F, 1.0F, 1.0F}, window.texture, radius, 0.0F,
-                           window.toplevel ? source_uv(geometry, window) : std::array<float, 4>{window.source_left, window.source_top, window.source_right, window.source_bottom},
-                               window.popup ? std::nullopt : std::optional<renderer::Rect>{content},
-                                 (window.popup || root->fullscreen) ? 0.0F : inner_radius});
-    frame.draws.back().opaque = window.opaque;
-    if (window.image_description)
-      frame.draws.back().color_transform = renderer::working_space_transform(*window.image_description, false);
-    frame.draws.back().shader_role = renderer::ShaderRole::window;
-    frame.draws.back().shader_name = window.window_shader;
-    frame.draws.back().toplevel_id = window.root_id;
-    frame.draws.back().toplevel_bounds = tag_bounds;
-    frame.draws.back().toplevel_state = (window.focused ? 1U : 0U) |
-        (root->fullscreen ? 2U : 0U) | (window.popup ? 4U : 0U);
-    frame.draws.back().shader_time = frame.shader_time;
-    // Only non-overlapping tiles share one backdrop; canvas windows must see the windows below.
-    frame.draws.back().shared_backdrop = root_window && root->layer_priority == 0 && !root->fullscreen &&
-        !root->canvas_camera;
-    if (root_window) {
-      frame.draws.back().texture_bounds = root_texture_bounds;
-      frame.draws.back().texture_corner_radius = root->fullscreen ? 0.0F : inner_radius;
-    }
-    frame.draws.back().background_blur_radius = static_cast<float>(window.background_blur_radius);
-    apply_effect_parameters(frame.draws.back(), window.window_shader);
-    backend_scene::camera_geometry(frame.draws.back(), *root, window, tag_bounds);
-    backend_scene::subpixel_geometry(frame.draws.back(), tag_bounds, tag_root.precise, backend_scene::PixelGrid{config_->output_for(kNestedConnector).scale_per_mille / 1000.0, {}});
-    if (root_window && !root->fullscreen && std::lround(border_width) > 0) backend_scene::extend_under_border(frame.draws.back());
-    if (overview_ && !backend_scene::overview_draw_visible(frame.draws.back(), {{0, 0}, {logical_width_, logical_height_}})) frame.draws.pop_back();
-    if (window.toplevel && !root->fullscreen) {
-      const auto border_animation = animations_.sample(window.id, now);
-      if (auto border = backend_scene::border_draw(window.id, content, tag_bounds, border_width, inner_radius,
-              (border_animation ? border_animation->opacity : 1.0F) * tag_root.opacity, window.focused ? 1U : 0U,
-              frame.shader_time)) {
-        border->shader_name = window.border_shader;
-        border->toplevel_id = window.root_id;
-        backend_scene::camera_geometry(*border, *root, window, tag_bounds);
-        backend_scene::subpixel_geometry(*border, tag_bounds, tag_root.precise);
-        frame.draws.push_back(std::move(*border));
-      }
-    }
-  }
-  if (tiled_shadows_at)
-    frame.draws.insert(frame.draws.begin() + static_cast<std::ptrdiff_t>(*tiled_shadows_at),
-                       std::make_move_iterator(tiled_shadows.begin()), std::make_move_iterator(tiled_shadows.end()));
-  transform_frame(frame, config_->output_for(kNestedConnector), {physical_width_, physical_height_});
+  const auto& output_config = config_->output_for(kNestedConnector);
+  renderer::ZwwmOutput output;
+  output.scale = output_config.scale_per_mille / 1000.0;
+  const renderer::Rect area{{0, 0}, {logical_width_, logical_height_}};
+  const auto tag = scene_->advance(area, now);
+  auto frame = scene_->frame(*config_, output, area, tag, now);
+  transform_frame(frame, output_config, {physical_width_, physical_height_});
   if (!renderer_->renderer.render(frame, vk_window_->target(), std::array<float, 4>{0.125F, 0.141F, 0.169F, 1.0F}) ||
       !request_parent_frame()) {
     last_error_ = "could not render nested Vulkan frame: " + renderer_->renderer.last_error();
@@ -1120,12 +655,13 @@ void NestedBackend::repaint_gpu() {
   const auto snapshot = vk_window_->pixels();
   capture_pixels_.assign(snapshot.begin(), snapshot.end());
   capture_pending_ = !capture_pixels_.empty();
-  for (auto& window : windows_) window.damaged = false;
-  repaint_pending_ = animations_.active(now);
+  for (auto& window : scene_->surfaces) window.damaged = false;
+  repaint_pending_ = scene_->animations.active(now);
 }
 
 void NestedBackend::repaint() {
-  if (camera_frame_preparing_ || tag_transition_preparing_) return;
+  auto& scene = *scene_;
+  if (scene.preparing()) return;
   if (buffer_data_ == nullptr || !buffer_attached_ || buffer_in_flight_ || frame_pending_ || surface_ == nullptr ||
       !repaint_pending_) {
     return;
@@ -1133,81 +669,55 @@ void NestedBackend::repaint() {
   software_logical_.resize(static_cast<std::size_t>(logical_width_) * logical_height_);
   auto* destination = software_logical_.data();
   const std::uint64_t now = monotonic_us();
-  const auto tag = overview_ ? std::nullopt : animations_.tag_transition(now);
-  const bool tag_cleanup = !tag &&
-                           std::any_of(windows_.begin(), windows_.end(),
-                                       [](const Window& window) { return window.tag_outgoing; });
+  const renderer::Rect area{{0, 0}, {logical_width_, logical_height_}};
+  const auto tag = scene.overview ? std::nullopt : scene.animations.tag_transition(now);
+  const bool tag_cleanup = !tag && std::ranges::any_of(scene.surfaces, &Surface::tag_outgoing);
   if (tag_cleanup) {
-    for (const auto& window : windows_)
-      if (window.tag_outgoing) animations_.remove(window.root_id);
-    windows_.erase(std::remove_if(windows_.begin(), windows_.end(),
-                                  [](const Window& window) { return window.tag_outgoing; }),
-                   windows_.end());
-    for (auto& window : windows_) window.damaged = true;
+    for (const auto& window : scene.surfaces)
+      if (window.tag_outgoing) scene.animations.remove(window.root_surface_id);
+    std::erase_if(scene.surfaces, [](const Surface& window) { return window.tag_outgoing; });
+    scene.damage_all();
   }
-  std::vector<AnimationTarget> animation_targets;
-  animation_targets.reserve(windows_.size());
-  for (const auto& window : windows_) {
-    const auto bounds = assigned_tile(window);
-    const renderer::Rect viewport{{0, 0}, {logical_width_, logical_height_}};
-    if (tag && window.toplevel && !backend_scene::intersects(bounds, viewport)) {
-      animations_.remove(window.id);
-      continue;
-    }
-    if (window.toplevel && !window.removed && window.content_ready && !window.pixels.empty())
-      animation_targets.push_back({window.id, bounds,
-                                      !window.suppress_geometry_animation,
-                                       !window.restore_scene && (!tag || window.tag_outgoing),
-                                       window.track_geometry_animation, window.camera_motion || window.restore_scene, window.scale_close_reflow});
-  }
-  const bool camera_moved = std::any_of(windows_.begin(), windows_.end(),
-      [](const Window& window) { return window.camera_motion; });
-  animations_.update(animation_targets, now);
-  for (auto& window : windows_) {
-    window.track_geometry_animation = false;
-    window.camera_motion = false;
-    window.restore_scene = false;
-  }
-  windows_.erase(std::remove_if(windows_.begin(), windows_.end(), [&](const Window& window) {
-                   return window.removed && !animations_.retains(window.root_id);
-                 }),
-                 windows_.end());
-  std::vector<layout::Placement> placements;
-  for (const auto id : animations_.retained_ids()) {
-    const auto sample = animations_.sample(id, now);
-    if (sample) placements.push_back({id, sample->bounds});
-  }
-  const bool animation_active = animations_.active(now);
-  if (animation_active) for (auto& window : windows_) window.damaged = true;
-  const auto placement_for = [&placements](std::uint64_t id) -> const renderer::Rect* {
-    const auto it = std::find_if(placements.begin(), placements.end(), [id](const auto& item) { return item.id == id; });
-    return it == placements.end() ? nullptr : &it->bounds;
+  const bool camera_moved = std::ranges::any_of(scene.surfaces, &Surface::camera_motion);
+  scene.animate(area, tag, now, true);
+  std::erase_if(scene.surfaces, [&](const Surface& window) {
+    return window.removed && !scene.animations.retains(window.root_surface_id);
+  });
+  const bool animation_active = scene.animations.active(now);
+  if (animation_active) scene.damage_all();
+  const auto placement_of = [&](const Surface& root) -> std::optional<renderer::ZwwmPlacement> {
+    const auto sample = scene.animations.sample(root.surface_id, now);
+    if (!sample) return std::nullopt;
+    const renderer::FloatRect bounds(sample->bounds);
+    const auto moved = tag ? transform_tag_root(bounds, logical_width_, logical_height_, *tag, root.tag_outgoing)
+                           : TagRootSample{sample->bounds, bounds, 1.0F};
+    auto placement = backend_scene::placement_at(root, renderer::FloatRect(moved.bounds));
+    placement.opacity = sample->opacity * moved.opacity;
+    return placement;
   };
   int dirty_left = static_cast<int>(logical_width_), dirty_top = static_cast<int>(logical_height_), dirty_right = 0, dirty_bottom = 0;
-  for (const auto& window : windows_) {
+  for (const auto& window : scene.surfaces) {
     if (!window.damaged) continue;
-    const auto root_it = std::find_if(windows_.begin(), windows_.end(), [&window](const Window& item) { return item.id == window.root_id; });
-    const auto* bounds = placement_for(window.root_id);
-    renderer::Rect tag_bounds;
-    if (root_it == windows_.end() || root_it->width == 0 || root_it->height == 0) continue;
+    const auto* root_it = scene.find(window.root_surface_id);
+    if (root_it == nullptr || root_it->logical_width == 0 || root_it->logical_height == 0) continue;
     if (!root_it->toplevel) {
       dirty_left = std::min(dirty_left, window.x + window.damage_x); dirty_top = std::min(dirty_top, window.y + window.damage_y);
       dirty_right = std::max(dirty_right, window.x + window.damage_x + window.damage_width + 1); dirty_bottom = std::max(dirty_bottom, window.y + window.damage_y + window.damage_height + 1);
       continue;
     }
-    if (bounds == nullptr) continue;
-    if (tag) { tag_bounds = transform_tag_root(*bounds, logical_width_, logical_height_, *tag, root_it->tag_outgoing).bounds; bounds = &tag_bounds; }
-    const auto content = animated_content(*root_it, *bounds);
+    const auto placement = placement_of(*root_it);
+    if (!placement) continue;
+    const auto bounds = placement->bounds(), content = placement->shown_content();
     const int content_x = content.origin.x;
     const int content_y = content.origin.y;
     const int content_w = static_cast<int>(content.size.width);
     const int content_h = static_cast<int>(content.size.height);
     if (content_w <= 0 || content_h <= 0) continue;
     if (window.toplevel) {
-      dirty_left = std::min(dirty_left, bounds->origin.x);
-      dirty_top = std::min(dirty_top, bounds->origin.y);
-      dirty_right = std::max(dirty_right, bounds->origin.x + static_cast<int>(bounds->size.width));
-      dirty_bottom = std::max(dirty_bottom, bounds->origin.y + static_cast<int>(bounds->size.height));
+      dirty_left = std::min(dirty_left, bounds.origin.x);
+      dirty_top = std::min(dirty_top, bounds.origin.y);
+      dirty_right = std::max(dirty_right, bounds.origin.x + static_cast<int>(bounds.size.width));
+      dirty_bottom = std::max(dirty_bottom, bounds.origin.y + static_cast<int>(bounds.size.height));
     } else {
       const auto geometry = window_geometry(*root_it);
       const int goal_w = root_it->assigned_content_width > 0 ? root_it->assigned_content_width : geometry.width;
@@ -1220,7 +730,7 @@ void NestedBackend::repaint() {
       dirty_bottom = std::max(dirty_bottom, content_y + (relative_y + window.damage_y + window.damage_height + 1) * content_h / goal_h);
     }
   }
-  if (animation_active || tag_cleanup || camera_moved || overview_ || overview_dirty_) {
+  if (animation_active || tag_cleanup || camera_moved || scene.overview || overview_dirty_) {
     dirty_left = 0;
     dirty_top = 0;
     dirty_right = static_cast<int>(logical_width_);
@@ -1230,11 +740,9 @@ void NestedBackend::repaint() {
   dirty_right = std::clamp(dirty_right, dirty_left, static_cast<int>(logical_width_)); dirty_bottom = std::clamp(dirty_bottom, dirty_top, static_cast<int>(logical_height_));
   for (int y = dirty_top; y < dirty_bottom; ++y) std::fill_n(destination + static_cast<std::size_t>(y) * logical_width_ + dirty_left, dirty_right - dirty_left, 0xff20242bU);
   overview_dirty_ = false;
-  if (overview_) {
+  if (scene.overview) {
     renderer::FramePlan cards;
-    backend_scene::overview_scenes(cards, {{0, 0}, {logical_width_, logical_height_}},
-        overview_scroll_, overview_active_tag_, overview_progress_, config_->background_shader, config_->overview_scene_radius,
-        config_->overview_stack_master, config_->overview_master_ratio / 100.0);
+    scene.draw_overview_cards(cards, area, *config_);
     for (const auto& draw : cards.draws) {
       const int left = draw.bounds.origin.x, top = draw.bounds.origin.y;
       const int right = left + static_cast<int>(draw.bounds.size.width), bottom = top + static_cast<int>(draw.bounds.size.height);
@@ -1262,53 +770,42 @@ void NestedBackend::repaint() {
         }
     }
   }
-  for (const auto& window : windows_) {
-    const auto root_it = std::find_if(windows_.begin(), windows_.end(), [&window](const Window& item) { return item.id == window.root_id; });
-    const auto* bounds = placement_for(window.root_id);
-    renderer::Rect tag_bounds;
-    if (root_it == windows_.end() || !root_it->content_ready || root_it->width == 0 || root_it->height == 0) continue;
+  for (const auto& window : scene.surfaces) {
+    const auto* root_it = scene.find(window.root_surface_id);
+    if (root_it == nullptr || !root_it->content_ready || root_it->logical_width == 0 || root_it->logical_height == 0) continue;
     if (!root_it->toplevel) {
       const auto paint = [&](OverviewTransform transform, renderer::Rect clip, int radius = 0) {
-        const auto scene = clip;
-        const auto projected = overview_project({{window.x, window.y}, {static_cast<unsigned>(window.width), static_cast<unsigned>(window.height)}}, transform);
-        clip = backend_scene::overview_intersection(clip, projected);
+        const auto card = clip;
+        const auto projected = overview_project({{window.x, window.y}, {static_cast<unsigned>(window.logical_width), static_cast<unsigned>(window.logical_height)}}, transform);
+        clip = overlap(clip, projected);
         const int right = clip.origin.x + static_cast<int>(clip.size.width), bottom = clip.origin.y + static_cast<int>(clip.size.height);
         for (int y = std::max(dirty_top, clip.origin.y); y < std::min(dirty_bottom, bottom); ++y)
           for (int x = std::max(dirty_left, clip.origin.x); x < std::min(dirty_right, right); ++x) {
-            if (radius > 0 && !inside_rounded_rect(x, y, scene.origin.x, scene.origin.y, scene.size.width, scene.size.height, radius)) continue;
+            if (radius > 0 && !inside_rounded_rect(x, y, card.origin.x, card.origin.y, card.size.width, card.size.height, radius)) continue;
             const double local_x = (x + 0.5 - transform.x) / transform.scale - window.x;
             const double local_y = (y + 0.5 - transform.y) / transform.scale - window.y;
-            const int sx = static_cast<int>((window.source_left + (window.source_right - window.source_left) * local_x / window.width) * window.buffer_width);
-            const int sy = static_cast<int>((window.source_top + (window.source_bottom - window.source_top) * local_y / window.height) * window.buffer_height);
-            if (sx < 0 || sy < 0 || sx >= window.buffer_width || sy >= window.buffer_height) continue;
-            const auto pixel = window.pixels[static_cast<std::size_t>(sy) * window.buffer_width + sx] | (window.format == protocol::WL_SHM_FORMAT_XRGB8888 ? 0xff000000U : 0U);
+            const int sx = static_cast<int>((window.source_left + (window.source_right - window.source_left) * local_x / window.logical_width) * window.width);
+            const int sy = static_cast<int>((window.source_top + (window.source_bottom - window.source_top) * local_y / window.logical_height) * window.height);
+            if (sx < 0 || sy < 0 || sx >= window.width || sy >= window.height) continue;
+            const auto pixel = window.copy[static_cast<std::size_t>(sy) * window.width + sx] | (window.format == protocol::WL_SHM_FORMAT_XRGB8888 ? 0xff000000U : 0U);
             destination[static_cast<std::size_t>(y) * logical_width_ + x] = source_over(destination[static_cast<std::size_t>(y) * logical_width_ + x], apply_opacity(pixel, window.compositor_opacity));
           }
       };
-      const renderer::Rect area{{0, 0}, {logical_width_, logical_height_}};
-      if (overview_ && root_it->layer_surface) {
-        for (unsigned scene = 1; scene <= 9; ++scene) {
-          const auto transform = overview_scene_transform(area, area, overview_scroll_, scene, overview_progress_, overview_active_tag_,
-              config_->overview_stack_master, config_->overview_master_ratio / 100.0);
-          paint(transform, overview_tag_rect(area, overview_scroll_, scene, overview_progress_, overview_active_tag_, {},
-              config_->overview_stack_master, config_->overview_master_ratio / 100.0),
-                static_cast<int>(std::lround(config_->overview_scene_radius * overview_progress_)));
-        }
+      if (scene.overview && root_it->layer_surface) {
+        const int radius = static_cast<int>(std::lround(config_->overview_scene_radius * scene.overview_progress));
+        for (int card = 1; card <= 9; ++card)
+          paint(scene.overview_view(area, card, *config_), scene.overview_card(area, card, *config_), radius);
       } else paint({}, area);
       continue;
     }
-    if (bounds == nullptr) continue;
-    const auto tag_root = tag ? transform_tag_root(*bounds, logical_width_, logical_height_, *tag, root_it->tag_outgoing)
-                              : TagRootSample{*bounds, renderer::FloatRect(*bounds), 1.0F};
-    tag_bounds = tag_root.bounds;
-    bounds = &tag_bounds;
-    const auto content = animated_content(*root_it, *bounds);
+    const auto placement = placement_of(*root_it);
+    if (!placement) continue;
+    const auto bounds = placement->bounds(), content = placement->shown_content();
     const int content_x = content.origin.x, content_y = content.origin.y;
     const int content_w = static_cast<int>(content.size.width), content_h = static_cast<int>(content.size.height);
     if (content_w <= 0 || content_h <= 0) continue;
-    const auto animation = animations_.sample(window.root_id, now);
-    const float opacity = (animation ? animation->opacity : 1.0F) * tag_root.opacity * window.compositor_opacity;
-    const float decoration_scale = animated_decoration_scale(*root_it, *bounds);
+    const float opacity = placement->opacity * window.compositor_opacity;
+    const float decoration_scale = placement->scale();
     const int border_width = std::max(0, static_cast<int>(std::lround(config_->border_width() * decoration_scale)));
     const int inner_radius = std::max(0, static_cast<int>(std::lround(config_->radius() * decoration_scale)));
     const int outer_radius = inner_radius + border_width;
@@ -1319,8 +816,8 @@ void NestedBackend::repaint() {
     const int relative_y = window.y - root_it->y;
     const int draw_x = window.toplevel ? content_x : content_x + (relative_x - geometry.x) * content_w / goal_w;
     const int draw_y = window.toplevel ? content_y : content_y + (relative_y - geometry.y) * content_h / goal_h;
-    const int draw_width = window.toplevel ? std::max(1, geometry.width * content_w / goal_w) : std::max(1, window.width * content_w / goal_w);
-    const int draw_height = window.toplevel ? std::max(1, geometry.height * content_h / goal_h) : std::max(1, window.height * content_h / goal_h);
+    const int draw_width = window.toplevel ? std::max(1, geometry.width * content_w / goal_w) : std::max(1, window.logical_width * content_w / goal_w);
+    const int draw_height = window.toplevel ? std::max(1, geometry.height * content_h / goal_h) : std::max(1, window.logical_height * content_h / goal_h);
     renderer::Rect scene_clip{{dirty_left, dirty_top}, {static_cast<unsigned>(dirty_right - dirty_left), static_cast<unsigned>(dirty_bottom - dirty_top)}};
     const int scene_right = scene_clip.origin.x + static_cast<int>(scene_clip.size.width), scene_bottom = scene_clip.origin.y + static_cast<int>(scene_clip.size.height);
     const int clip_left = window.popup ? scene_clip.origin.x : std::max(scene_clip.origin.x, content_x);
@@ -1332,28 +829,28 @@ void NestedBackend::repaint() {
                                                  (x - content_x) * goal_w / content_w + geometry.x - relative_x;
        const int logical_y = window.toplevel ? geometry.y + (y - content_y) * goal_h / content_h :
                                                  (y - content_y) * goal_h / content_h + geometry.y - relative_y;
-       const int sx = static_cast<int>((window.source_left + (window.source_right - window.source_left) * logical_x / window.width) * window.buffer_width);
-       const int sy = static_cast<int>((window.source_top + (window.source_bottom - window.source_top) * logical_y / window.height) * window.buffer_height);
+       const int sx = static_cast<int>((window.source_left + (window.source_right - window.source_left) * logical_x / window.logical_width) * window.width);
+       const int sy = static_cast<int>((window.source_top + (window.source_bottom - window.source_top) * logical_y / window.logical_height) * window.height);
       const int content_radius = root_it->fullscreen ? 0 : window.toplevel ? std::max(0, inner_radius - 1) : inner_radius;
       const bool inside_shape = window.popup ||
-          (inside_rounded_rect(x, y, bounds->origin.x, bounds->origin.y,
-                               static_cast<int>(bounds->size.width), static_cast<int>(bounds->size.height), outer_radius) &&
+          (inside_rounded_rect(x, y, bounds.origin.x, bounds.origin.y,
+                               static_cast<int>(bounds.size.width), static_cast<int>(bounds.size.height), outer_radius) &&
            inside_rounded_rect(x, y, content_x, content_y, content_w, content_h, content_radius));
-      if (sx >= 0 && sy >= 0 && sx < window.buffer_width && sy < window.buffer_height && inside_shape)
+      if (sx >= 0 && sy >= 0 && sx < window.width && sy < window.height && inside_shape)
         destination[static_cast<std::size_t>(y) * logical_width_ + x] =
             source_over(destination[static_cast<std::size_t>(y) * logical_width_ + x],
-                        apply_opacity(window.pixels[static_cast<std::size_t>(sy) * window.buffer_width + sx] |
+                        apply_opacity(window.copy[static_cast<std::size_t>(sy) * window.width + sx] |
                                           (window.format == protocol::WL_SHM_FORMAT_XRGB8888 ? 0xff000000U : 0U),
                                       opacity));
     }
     if (window.toplevel && !root_it->fullscreen && border_width > 0) {
       const auto border = apply_opacity(premultiplied(window.focused ? config_->decoration.focused_border_color
                                                                      : config_->decoration.border_color),
-                                        (animation ? animation->opacity : 1.0F) * tag_root.opacity);
-      for (int y = std::max(scene_clip.origin.y, bounds->origin.y); y < std::min(scene_bottom, bounds->origin.y + static_cast<int>(bounds->size.height)); ++y) {
-        for (int x = std::max(scene_clip.origin.x, bounds->origin.x); x < std::min(scene_right, bounds->origin.x + static_cast<int>(bounds->size.width)); ++x) {
-          if (inside_rounded_rect(x, y, bounds->origin.x, bounds->origin.y,
-                                  static_cast<int>(bounds->size.width), static_cast<int>(bounds->size.height), outer_radius) &&
+                                        placement->opacity);
+      for (int y = std::max(scene_clip.origin.y, bounds.origin.y); y < std::min(scene_bottom, bounds.origin.y + static_cast<int>(bounds.size.height)); ++y) {
+        for (int x = std::max(scene_clip.origin.x, bounds.origin.x); x < std::min(scene_right, bounds.origin.x + static_cast<int>(bounds.size.width)); ++x) {
+          if (inside_rounded_rect(x, y, bounds.origin.x, bounds.origin.y,
+                                  static_cast<int>(bounds.size.width), static_cast<int>(bounds.size.height), outer_radius) &&
               !inside_rounded_rect(x, y, content_x, content_y, content_w, content_h, inner_radius)) {
             destination[static_cast<std::size_t>(y) * logical_width_ + x] =
                 source_over(destination[static_cast<std::size_t>(y) * logical_width_ + x], border);
@@ -1362,7 +859,7 @@ void NestedBackend::repaint() {
       }
     }
   }
-  for (auto& window : windows_) window.damaged = false;
+  for (auto& window : scene.surfaces) window.damaged = false;
   auto* output = static_cast<std::uint32_t*>(buffer_data_);
   for (std::uint32_t y = 0; y < physical_height_; ++y) {
     for (std::uint32_t x = 0; x < physical_width_; ++x) {
@@ -1386,7 +883,7 @@ void NestedBackend::repaint() {
   protocol::wl_surface_commit(*parent_display_, surface_->id);
   capture_pixels_.assign(output, output + static_cast<std::size_t>(physical_width_) * physical_height_);
   capture_pending_ = true;
-  repaint_pending_ = animations_.active(now);
+  repaint_pending_ = scene.animations.active(now);
   (void)parent_display_->flush();
 }
 
@@ -1749,10 +1246,9 @@ void NestedBackend::release_gpu_surface() {
   capture_ready_ = false;
   capture_pending_ = false;
   capture_pixels_.clear();
-  for (auto& window : windows_) {
+  for (auto& window : scene_->surfaces) {
     window.texture.reset();
     window.upload_texture.reset();
-    window.dmabuf_texture = false;
   }
   if (renderer_ != nullptr) renderer_->renderer.shutdown();
   renderer_.reset();
@@ -1793,7 +1289,7 @@ void NestedBackend::release_buffer() {
   buffer_attached_ = false;
   buffer_in_flight_ = false;
   repaint_pending_ = false;
-  windows_.clear();
+  scene_->surfaces.clear();
 }
 
 void NestedBackend::release_wayland_objects() {

@@ -3,7 +3,7 @@
 // Copyright 2026 binarylinuxx
 // SPDX-License-Identifier: BSD-3-Clause
 #include "zwwm/animation.hpp"
-#include "zwwm/renderer/scene.hpp"
+#include "zwwm/renderer/geometry.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>

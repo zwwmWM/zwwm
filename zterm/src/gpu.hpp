@@ -3,7 +3,6 @@
 #include <zterm/terminal.hpp>
 #include "text.hpp"
 #include <gbm.h>
-#include <vulkan/vulkan.h>
 #include <zwayland/client/display.hpp>
 #include <zwwm-vlk/image.hpp>
 #include <cstdint>
@@ -62,13 +61,13 @@ class Gpu {
   std::shared_ptr<zwwm::vlk::Device> vulkan_;
   zwwm::vlk::ImageRef atlas_, color_atlas_;
   std::array<std::vector<PendingGlyph>, 2> pending_glyphs_;
-  VkSampler sampler_ = VK_NULL_HANDLE;
-  VkDescriptorSetLayout set_layout_ = VK_NULL_HANDLE;
-  VkPipelineLayout layout_ = VK_NULL_HANDLE;
-  VkDescriptorPool pool_ = VK_NULL_HANDLE;
-  VkDescriptorSet set_ = VK_NULL_HANDLE;
-  VkShaderModule vertex_ = VK_NULL_HANDLE, fragment_ = VK_NULL_HANDLE;
-  std::array<VkPipeline, 4> pipelines_{};
+  vk::Sampler sampler_ = nullptr;
+  vk::DescriptorSetLayout set_layout_ = nullptr;
+  vk::PipelineLayout layout_ = nullptr;
+  vk::DescriptorPool pool_ = nullptr;
+  vk::DescriptorSet set_ = nullptr;
+  vk::ShaderModule vertex_ = nullptr, fragment_ = nullptr;
+  std::array<vk::Pipeline, 4> pipelines_{};
   Text text_renderer_;
   FontFamilies fonts_;
   unsigned font_size_ = 0, cell_width_ = 1, cell_height_ = 1;

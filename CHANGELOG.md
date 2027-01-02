@@ -32,6 +32,24 @@ All notable changes to zwwm are documented here.
   presets (Neutral, AMOLED, Mono) and colour overrides, not only its generated
   scheme.
 
+### zwwm-renderer
+
+- Builds as a library of its own, with headers, a pkg-config file and a
+  `zwwm-renderer` Nix package.
+- New `ZwwmWindow` and `ZwwmLayer` types draw client surfaces and can give a whole
+  window as one texture. Both backends draw with them instead of with a copy of the
+  same code each.
+- The unused `Scene` API is gone, and `scene.hpp` is now `geometry.hpp`.
+- Uses the C++ Vulkan API (`vulkan.hpp`), as do `zwwm-vlk` and zterm. They need
+  Vulkan headers 1.4.309 or newer and build without `-Wno-` flags.
+
+### Nix
+
+- `homeModules.default` configures zwwm and zterm from Home Manager and checks
+  the zwwm config while building.
+- `settings` take decimals, binding flags and lists of `rule` and `layer-rule`,
+  and copy path values to the Nix store.
+
 ## 1.3.1 - 2026-12-22
 
 ### Compositor

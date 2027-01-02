@@ -10,6 +10,6 @@
 +  cpp_compiler.find_library('SPIRV-Tools-opt'),
 +  cpp_compiler.find_library('SPIRV-Tools'),
 +])
- # Vulkan create-info structs are filled with partial designated initializers.
- vulkan_cpp = strict_cpp + ['-Wno-missing-designated-field-initializers']
  
+ zwwm_vlk_inc = include_directories('zwwm-vlk/include')
+ zwwm_vlk_sources = []

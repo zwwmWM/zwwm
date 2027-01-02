@@ -194,9 +194,10 @@ Theme load() {
   theme.window = role("surface", theme.window);
   theme.text = role("text", theme.text);
   theme.accent = role("primary", theme.accent);
-  theme.panel = role("surfaceContainerLow", mix(theme.window, theme.text, 0.04F));
-  theme.raised = role("surfaceContainerHigh", mix(theme.window, theme.text, 0.10F));
-  theme.hover = role("surfaceContainerHighest", mix(theme.window, theme.text, 0.16F));
+  // The roles blxshell's own Settings window gives its cards and controls.
+  theme.panel = role("surfaceContainer", mix(theme.window, theme.text, 0.06F));
+  theme.raised = role("surfaceContainerHighest", mix(theme.window, theme.text, 0.12F));
+  theme.hover = mix(theme.raised, theme.text, 0.12F);
   theme.muted = role("textMuted", mix(theme.text, theme.window, 0.35F));
   theme.border = role("outlineVariant", mix(theme.window, theme.text, 0.22F));
   theme.on_accent = role("primaryText", theme.window);

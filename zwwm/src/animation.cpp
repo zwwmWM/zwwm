@@ -37,7 +37,7 @@ renderer::FloatRect scaled(renderer::FloatRect bounds, double scale) {
           {width, height}};
 }
 
-renderer::Rect rounded(const renderer::FloatRect& rect) {
+renderer::Rect rounded_rect(const renderer::FloatRect& rect) {
   return {{rounded_coordinate(rect.origin.x), rounded_coordinate(rect.origin.y)},
           {rounded_dimension(rect.size.width), rounded_dimension(rect.size.height)}};
 }
@@ -403,7 +403,7 @@ AnimationSample AnimationSystem::sample_state(const State& state, std::uint64_t 
   const auto values = interpolate_values(state.from, state.target, amount);
   auto precise = scaled(renderer::FloatRect{{values[0], values[1]}, {std::max(1.0, values[2]), std::max(1.0, values[3])}}, scale);
   precise.origin.y += offset;
-  return {rounded(precise), precise,
+  return {rounded_rect(precise), precise,
           std::clamp(state.from_opacity + (state.target_opacity - state.from_opacity) * opacity_amount, 0.0F, 1.0F),
           !state.present};
 }
@@ -444,13 +444,6 @@ bool AnimationSystem::active(std::uint64_t now_us) const {
 
 bool AnimationSystem::retains(std::uint64_t id) const { return states_.contains(id); }
 
-std::vector<std::uint64_t> AnimationSystem::retained_ids() const {
-  std::vector<std::uint64_t> ids;
-  ids.reserve(states_.size());
-  for (const auto& entry : states_) ids.push_back(entry.first);
-  return ids;
-}
-
 void AnimationSystem::start_tag_transition(int direction, std::uint64_t now_us) {
   tag_transition_ = std::pair{direction < 0 ? -1 : 1, now_us};
 }
@@ -462,12 +455,6 @@ std::optional<TagTransitionSample> AnimationSystem::tag_transition(std::uint64_t
   return TagTransitionSample{tag_transition_->first, amount, config_.tag_scale_per_mille,
                              config_.tag_parallax_per_mille, config_.tag_fade_per_mille,
                              config_.tag_transition_axis};
-}
-
-TagRootSample transform_tag_root(renderer::Rect bounds, std::uint32_t output_width,
-                                 std::uint32_t output_height,
-                                 const TagTransitionSample& transition, bool outgoing) {
-  return transform_tag_root(renderer::FloatRect(bounds), output_width, output_height, transition, outgoing);
 }
 
 TagRootSample transform_tag_root(renderer::FloatRect bounds, std::uint32_t output_width,
@@ -486,7 +473,7 @@ TagRootSample transform_tag_root(renderer::FloatRect bounds, std::uint32_t outpu
   (transition.axis == TagTransitionAxis::vertical ? bounds.origin.y : bounds.origin.x) += travel;
   const double fade = transition.fade_per_mille / 1000.0;
   const double opacity = outgoing ? 1.0 - fade * progress : 1.0 - fade * (1.0 - progress);
-  return {rounded(bounds), bounds, static_cast<float>(std::clamp(opacity, 0.0, 1.0))};
+  return {rounded_rect(bounds), bounds, static_cast<float>(std::clamp(opacity, 0.0, 1.0))};
 }
 
 void AnimationSystem::remove(std::uint64_t id) { states_.erase(id); }

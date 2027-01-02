@@ -20,7 +20,7 @@ struct FileEntry {
   std::filesystem::path path;
   std::string name;
   // The containing folder, relative to the one searched.
-  std::string location;
+  std::string location = {};
   bool directory = false;
   std::uintmax_t size = 0;
 };
@@ -28,15 +28,15 @@ struct FileEntry {
 struct ScanRequest {
   std::filesystem::path folder;
   // Empty lists the folder; anything else searches it and its subfolders.
-  std::string query;
-  std::optional<FileFilter> filter;
+  std::string query = {};
+  std::optional<FileFilter> filter = {};
   bool hidden = false;
   bool folders_only = false;
 };
 
 struct ScanResult {
-  std::vector<FileEntry> entries;
-  std::string error;
+  std::vector<FileEntry> entries = {};
+  std::string error = {};
   bool finished = false;
 };
 
